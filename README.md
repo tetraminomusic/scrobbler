@@ -5,7 +5,20 @@ Scrobbler for Linux-based NW Series WALKMAN® portable players.
 
 Creates `.scrobbler.log` on internal storage.
 
-### Device support
+### NW-A55 changes
+
+This is a modified version of [unknown321/scrobbler](https://github.com/unknown321/scrobbler).
+The changes dated 2026-12-10 include microSD metadata lookup, filtering of
+Beep Settings playback events, and fixes for pause/resume, repeat, and gapless
+transitions. The original license and attribution are in [LICENSE](./LICENSE).
+
+Listened (`L`) and skipped (`S`) tracks from microSD were verified on an NW-A55
+running stock firmware 1.02 with Beep Settings enabled. The repeat and
+pause/resume changes were tested against playback logs. Automatic repeat and
+manual restart were covered by tests. Seek-to-start with the progress slider
+still needs an on-device check.
+
+### Upstream device support
 
 | Device          | Stock | Walkman One | Notes                          |
 |-----------------|-------|-------------|--------------------------------|
@@ -44,13 +57,9 @@ Grab Windows installer/UPG files from `release` directory.
 See [INSTALL.md](./INSTALL.md)
 
 ### Usage
-Before you start, `Device Settings -> Beep Settings` option __must__ be turned off:
-
-<img src="images/beep.png" height="400" alt="beep switch location">
-
-Why? Beeps are inserted in play queue as regular tracks; it resets currently played track.
-
-After that just play some tracks and check for `.scrobbler.log` in root directory on your device.
+Play some tracks and check for `.scrobbler.log` in the root of the player's
+internal storage. Count the rows marked `L` for listening statistics. Rows
+marked `S` are skipped tracks.
 
 ### See also
 

@@ -8,21 +8,26 @@ import (
 	"scrobbler/playerevents"
 	"scrobbler/resolver"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-type DumbResolver struct{}
+type DumbResolver struct{ duration uint }
 
 func (d *DumbResolver) Resolve(s string) (*resolver.Content, error) {
+	duration := d.duration
+	if duration == 0 {
+		duration = 10
+	}
 	return &resolver.Content{
 		Artist:         "artist",
 		Album:          "album",
 		Track:          s,
 		TrackNumber:    "1",
-		Duration:       10,
+		Duration:       duration,
 		Rating:         false,
 		StartedAt:      0,
 		MusicBrainzTID: "",
@@ -73,6 +78,94 @@ func (s *staticClock) Now() time.Time {
 
 func (*staticClock) After(d time.Duration) <-chan time.Time {
 	panic("implement me")
+}
+
+func TestAudioPlayer_SystemSoundsPreserveListening(t *testing.T) {
+	const first = "/data/mnt/internal/MUSIC/01.flac"
+	const second = "/data/mnt/external/MUSIC/WM_BEEP_remix.wav"
+	const firstID = "TK_MUSIC_PID_307_PKT_131072_QUE_5_1"
+	const secondID = "TK_MUSIC_PID_307_PKT_131072_QUE_5_2"
+	const beepID = "TK_BEEP_PID_307_PKT_4096_QUE_5_3"
+
+	emitted := make(chan playerevents.PlayerEvent, 16)
+	p := New().WithResolver(&DumbResolver{}).WithClock(&staticClock{}).
+		WithPlayerEventEmitter(emitted).WithState(StateExecuting)
+	tick := func(seconds int) {
+		t.Helper()
+		for i := 0; i < seconds; i++ {
+			if err := p.Tick(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	p.SetContentURI(first)
+	p.CreateTrack(firstID)
+	tick(3)
+	p.SetContentURI("/opt2/systemsound/WM_BEEP_Start.wav")
+	p.CreateTrack(beepID)
+	p.DestroyTrack(beepID)
+	if p.CurrentTrack.TrackID != firstID || p.CurrentTrack.PlayingFor != 3 || p.CurrentTrack.ContentURI != first {
+		t.Fatalf("system sound changed the current track: %+v", p.CurrentTrack)
+	}
+
+	tick(2) // The first track still reaches 50% after five ticks.
+	if len(emitted) != 1 {
+		t.Fatalf("logged %d plays at the listening threshold, want 1", len(emitted))
+	}
+
+	p.Preparing = true
+	p.SetContentURI("file:///opt2/systemsound/WM_BEEP_Stop.wav")
+	if !p.Preparing || p.NextTrack.ContentURI != "" {
+		t.Fatalf("system sound consumed the preloading slot: %+v", p.NextTrack)
+	}
+	p.SetContentURI(second)
+	p.DestroyTrack(beepID)
+	tick(5) // A subsequent beep must not allow the same play to be logged again.
+	p.DestroyTrack(firstID)
+	p.Stop()
+	p.CreateTrack(secondID)
+	tick(5)
+
+	if len(emitted) != 2 {
+		t.Fatalf("logged %d plays, want 2", len(emitted))
+	}
+	for i, uri := range []string{first, second} {
+		content := (<-emitted).(playerevents.PlayerEventTrackListened).Content
+		if !content.Rating || content.Track != uri || content.StartedAt != int64(12345+i) {
+			t.Errorf("unexpected play %d: %+v", i+1, content)
+		}
+	}
+}
+
+func TestAudioPlayerSnapshotDuringPlayback(t *testing.T) {
+	emitted := make(chan playerevents.PlayerEvent, 1)
+	p := New().WithResolver(&DumbResolver{}).WithClock(&staticClock{}).
+		WithState(StateExecuting).WithPlayerEventEmitter(emitted)
+	p.SetContentURI("/data/mnt/internal/MUSIC/01.flac")
+	p.CreateTrack("TK_MUSIC_PID_307_PKT_131072_QUE_5_1")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 500; i++ {
+			_, track, content := p.Snapshot()
+			if track.ContentURI == "" || (content.Track != "" && content.Track != track.ContentURI) {
+				t.Errorf("inconsistent status during playback: %+v %+v", track, content)
+				return
+			}
+		}
+	}()
+	for i := 0; i < 500; i++ {
+		if err := p.Tick(); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	<-done
+	if len(emitted) != 1 {
+		t.Fatalf("emitted %d plays, want 1", len(emitted))
+	}
 }
 
 func TestAudioPlayer_Consume(t *testing.T) {
@@ -480,7 +573,7 @@ func TestAudioPlayer_Consume(t *testing.T) {
 		{
 			name: "regular play, track #2 skipped, 3 events sent",
 			fields: fields{
-				AudioPlayer: New().WithResolver(&DumbResolver{}).WithClock(&staticClock{}).WithTickDuration(time.Millisecond * 10),
+				AudioPlayer: New().WithResolver(&DumbResolver{duration: 20}).WithClock(&staticClock{}).WithTickDuration(time.Millisecond * 10),
 				Filename:    "test/regular_play_track_skipped.log",
 			},
 			want: want{
@@ -492,7 +585,7 @@ func TestAudioPlayer_Consume(t *testing.T) {
 						Album:       "album",
 						Track:       "/data/mnt/internal/MUSIC/07 The Voice & The Snake.flac",
 						TrackNumber: "1",
-						Duration:    10,
+						Duration:    20,
 						Rating:      true,
 						StartedAt:   12345,
 						Attempted:   true,
@@ -502,7 +595,7 @@ func TestAudioPlayer_Consume(t *testing.T) {
 						Album:       "album",
 						Track:       "/data/mnt/internal/MUSIC/03 - Bucovina [Haaksman & Haaksman Soca Bogle Mix] - Shantel.mp3",
 						TrackNumber: "1",
-						Duration:    10,
+						Duration:    20,
 						Rating:      false,
 						StartedAt:   12346,
 						Attempted:   true,
@@ -512,7 +605,7 @@ func TestAudioPlayer_Consume(t *testing.T) {
 						Album:       "album",
 						Track:       "/data/mnt/internal/MUSIC/01 - Resurrection.mp3",
 						TrackNumber: "1",
-						Duration:    10,
+						Duration:    20,
 						Rating:      true,
 						StartedAt:   12347,
 						Attempted:   true,
@@ -663,7 +756,18 @@ func TestAudioPlayer_Consume(t *testing.T) {
 				pp.Subscribe(tt.fields.AudioPlayer.Consumer())
 
 				for _, line := range lines {
+					if wait, ok := strings.CutPrefix(line, "SLEEP FOR "); ok {
+						ms, err := strconv.Atoi(strings.TrimSpace(wait))
+						if err != nil {
+							t.Fatal(err)
+						}
+						time.Sleep(time.Duration(ms) * time.Millisecond)
+						continue
+					}
 					err = pp.Parse(line)
+					if err != nil {
+						t.Errorf("cannot parse fixture line: %v", err)
+					}
 				}
 			} else {
 				for _, e := range tt.fields.Events {

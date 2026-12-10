@@ -60,7 +60,7 @@ func GetModel() (*Devices, error) {
 	decoder.CharsetReader = makeCharsetReader
 
 	if err = decoder.Decode(d); err != nil {
-		return nil, fmt.Errorf("cannot unmarshal: %w", err)
+		return &Devices{}, fmt.Errorf("cannot unmarshal: %w", err)
 	}
 
 	return d, nil

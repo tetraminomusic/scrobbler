@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	_ "modernc.org/sqlite"
+	"net/url"
 	"path"
 	"strings"
 )
@@ -86,13 +87,14 @@ func New() (*DBResolver, error) {
 	r := &DBResolver{}
 	var err error
 
-	r.db, err = sql.Open("sqlite", "/db/MTPDB.dat")
+	r.db, err = sql.Open("sqlite", "file:/db/MTPDB.dat?mode=ro")
 	if err != nil {
 		return nil, fmt.Errorf("cannot open db: %w", err)
 	}
 
 	err = r.db.Ping()
 	if err != nil {
+		r.db.Close()
 		return nil, fmt.Errorf("cannot ping db: %w", err)
 	}
 
@@ -119,19 +121,60 @@ func (r *DBResolver) GetFileParams(objectId int32, akey int) (int, error) {
 	return int(result.Int32), nil
 }
 
-// Resolve takes uri string and returns content metadata for that uri
-// content is matched on filename and its parent directory
+// Sony records the same library tree under different mount paths.
+func libraryPath(uri string) (string, string, string) {
+	if strings.HasPrefix(uri, "file://") {
+		if u, err := url.Parse(uri); err == nil && u.Host == "" {
+			uri = u.Path
+		}
+	}
+	uri = path.Clean(uri)
+	for _, root := range []struct{ prefix, storage string }{
+		{"/data/mnt/internal/", "internal"},
+		{"/data/mnt/external/", "external"},
+		{"/data/mnt/external1/", "external1"},
+		{"/contents/", "internal"},
+		{"/contents_ext/", "external"},
+		{"/contents_ext1/", "external1"},
+	} {
+		if relative, ok := strings.CutPrefix(uri, root.prefix); ok {
+			return root.storage, relative, uri
+		}
+	}
+	return "", "", uri
+}
+
+// Resolve finds the exact path under the Sony library root when available.
 func (r *DBResolver) Resolve(uri string) (*Content, error) {
+	storage, relative, uri := libraryPath(uri)
 	dir, filename := path.Split(uri)
 	directory := path.Base(dir)
 
-	rows, err := r.db.Query("SELECT ob.object_id, a.value, alb.value, ob.title, ob.series_no, info.value from object_body ob "+
-		"join artists a on a.id = ob.artist_id "+
-		"join albums alb on alb.id = ob.album_id "+
-		"join object_ext_int info on info.object_id = ob.object_id "+
-		"join object_body ob2 on ob2.object_id = ob.parent_id "+
-		"where ob.filename = :filename and ob2.title = :directory and info.akey=12;",
+	rows, err := r.db.Query(`WITH RECURSIVE folders(track_id, parent_id, name, relative_path, depth) AS (
+		SELECT ob.object_id, parent.parent_id,
+			COALESCE(NULLIF(parent.filename, ''), parent.title), ob.filename, 0
+		FROM object_body ob JOIN object_body parent ON parent.object_id = ob.parent_id
+		WHERE ob.filename = :filename
+		UNION ALL
+		SELECT folders.track_id, parent.parent_id,
+			COALESCE(NULLIF(parent.filename, ''), parent.title),
+			folders.name || '/' || folders.relative_path, folders.depth + 1
+		FROM folders JOIN object_body parent ON parent.object_id = folders.parent_id
+		WHERE folders.depth < 64 AND folders.parent_id > 0
+	)
+	SELECT ob.object_id, a.value, alb.value, ob.title, ob.series_no, info.value
+	FROM object_body ob
+	LEFT JOIN artists a ON a.id = ob.artist_id
+	LEFT JOIN albums alb ON alb.id = ob.album_id
+	JOIN object_ext_int info ON info.object_id = ob.object_id AND info.akey = 12
+	WHERE ob.object_id IN (
+		SELECT track_id FROM folders
+		WHERE (:storage <> '' AND parent_id = 0 AND name = :storage AND relative_path = :relative)
+			OR (:storage = '' AND depth = 0 AND name = :directory)
+	)
+	LIMIT 2`,
 		sql.Named("filename", filename), sql.Named("directory", directory),
+		sql.Named("storage", storage), sql.Named("relative", relative),
 	)
 
 	if err != nil {
@@ -143,6 +186,9 @@ func (r *DBResolver) Resolve(uri string) (*Content, error) {
 	var objectId sql.NullInt32
 
 	for rows.Next() {
+		if objectId.Valid {
+			return nil, fmt.Errorf("ambiguous track: %q", uri)
+		}
 		if err = rows.Scan(&objectId, &dbc.Artist, &dbc.Album, &dbc.Track, &dbc.TrackNumber, &dbc.Duration); err != nil {
 			return &Content{}, fmt.Errorf("cannot scan row: %w", err)
 		}
@@ -151,18 +197,27 @@ func (r *DBResolver) Resolve(uri string) (*Content, error) {
 	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("rows error: %w", err)
 	}
+	if !objectId.Valid {
+		return nil, fmt.Errorf("track not found in Sony library: %q", uri)
+	}
 
 	c := &Content{}
 	if dbc.Artist.Valid {
 		c.Artist = dbc.Artist.String
 	}
+	if c.Artist == "" {
+		c.Artist = "Unknown Artist"
+	}
 
-	if dbc.Duration.Valid {
+	if dbc.Duration.Valid && dbc.Duration.Int32 > 0 {
 		c.Duration = uint(dbc.Duration.Int32) / 1000 // to seconds
 	}
 
 	if dbc.Track.Valid {
 		c.Track = dbc.Track.String
+	}
+	if c.Track == "" {
+		c.Track = strings.TrimSuffix(filename, path.Ext(filename))
 	}
 
 	if dbc.Album.Valid {

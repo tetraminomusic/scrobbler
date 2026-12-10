@@ -4,84 +4,67 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
 )
 
-// LoggerEntryHeader taken from https://android.googlesource.com/platform/system/core/+/bcd37e67dbf1e420c41b7cbaa22142c14ec5d8fc/include/log/logger.h#30
-type LoggerEntryHeader struct {
-	Length uint16 /* length of the payload */
-	Pad    uint16 /* no matter what, we get 2 bytes of padding */
-	Pid    int32  /* generating process's pid */
-	Tid    int32  /* generating process's tid */
-	Sec    int32  /* seconds since Epoch */
-	NSec   int32  /* nanoseconds */
-}
-
-var HeaderLength = 2 + 2 + 4 + 4 + 4 + 4
+// The original Android logger header is 20 bytes. A zero value in the
+// header-size field denotes this version, where the field was padding.
+const HeaderLength = 20
 
 func BufRead(f *bufio.Reader, messages chan []byte) error {
-	// https://android.googlesource.com/platform/system/core/+/bcd37e67dbf1e420c41b7cbaa22142c14ec5d8fc/include/log/logger.h#91
-	// might be not the same version, but same idea
-	// buffer on kernel side might be smaller, but it doesn't matter
-
-	var err error
-	var n int
-
 	for {
-		var buffer [5 * 1024]byte
-		pp := buffer[:]
-		/* driver guarantees we read exactly one full entry */
-
-		n, err = f.Read(pp)
-
-		if n > 0 && err == nil {
-			messages <- pp
-			continue
-		} else {
-			break
+		buffer := make([]byte, 5*1024)
+		// The driver returns one log entry per read.
+		n, err := f.Read(buffer)
+		if n > 0 {
+			messages <- buffer[:n]
+		}
+		if err != nil {
+			return err
 		}
 	}
-
-	return err
 }
 
-// Read reads from source using readFunc
-//
-// Get lines and errors from `entries` and `errCh` channels
+// Read delivers entries while the source is open and closes entries on return.
 func Read(source *bufio.Reader, entries chan string, readFunc func(*bufio.Reader, chan []byte) error, errCh chan error) {
+	defer close(entries)
 	messages := make(chan []byte)
-
+	readErr := make(chan error, 1)
 	go func() {
-		for {
-			b := <-messages
-			if len(b) > 0 {
-				l := &LoggerEntryHeader{}
-				b = bytes.Trim(b, "\x00")
-				buf := bytes.NewReader(b)
-
-				err := binary.Read(buf, binary.LittleEndian, l)
-				if err != nil {
-					errCh <- err
-					continue
-				}
-
-				// entry length specified in header doesn't match length after trimming null bytes
-				// cut off the header, treat everything else as a message
-				if l.Length > 0 {
-					msg := b[HeaderLength:]
-					// some messages have newlines in them, logcat somehow gets rid of them
-					// so do it too
-					msg = bytes.ReplaceAll(msg, []byte("\n"), []byte(" "))
-					// process name is separated from message by null byte, replace by tab
-					msg = bytes.ReplaceAll(msg, []byte("\x00"), []byte("\t"))
-					entries <- string(msg)
-				}
-			}
-		}
+		defer close(messages)
+		readErr <- readFunc(source, messages)
 	}()
 
-	if err := readFunc(source, messages); err != nil {
+	for packet := range messages {
+		line, err := decodeEntry(packet)
+		if err != nil {
+			errCh <- err
+			continue
+		}
+		entries <- line
+	}
+	if err := <-readErr; err != nil && !errors.Is(err, io.EOF) {
 		errCh <- err
 	}
+}
 
-	return
+func decodeEntry(packet []byte) (string, error) {
+	if len(packet) < HeaderLength {
+		return "", fmt.Errorf("truncated logger header: %d bytes", len(packet))
+	}
+	payloadLength := int(binary.LittleEndian.Uint16(packet[:2]))
+	headerLength := int(binary.LittleEndian.Uint16(packet[2:4]))
+	if headerLength == 0 {
+		headerLength = HeaderLength
+	}
+	if headerLength < HeaderLength || payloadLength == 0 || headerLength+payloadLength > len(packet) {
+		return "", fmt.Errorf("invalid logger entry: header %d, payload %d, received %d bytes", headerLength, payloadLength, len(packet))
+	}
+
+	msg := bytes.TrimRight(packet[headerLength:headerLength+payloadLength], "\x00")
+	msg = bytes.ReplaceAll(msg, []byte("\n"), []byte(" "))
+	msg = bytes.ReplaceAll(msg, []byte("\x00"), []byte("\t"))
+	return string(msg), nil
 }

@@ -1,12 +1,8 @@
 package audioscrobbler
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
-	"log/slog"
 	"os"
-	"reflect"
 	"scrobbler/playerevents"
 )
 
@@ -86,53 +82,33 @@ func (l *FileLog) New(client string, device string) error {
 }
 
 func (l *FileLog) Listen(c chan playerevents.PlayerEvent, errCh chan error) {
-	for {
-		select {
-		case e := <-c:
-			switch e.(type) {
-			case playerevents.PlayerEventTrackListened:
-				event := e.(playerevents.PlayerEventTrackListened)
-				errCh <- l.Add(event.Content.String())
-			default:
-				errCh <- fmt.Errorf("unknown event: %s", reflect.TypeOf(e).String())
-			}
+	for e := range c {
+		switch event := e.(type) {
+		case playerevents.PlayerEventTrackListened:
+			errCh <- l.Add(event.Content.String())
+		default:
+			errCh <- fmt.Errorf("unknown event: %T", e)
 		}
 	}
 }
 
 func (l *FileLog) Add(s string) error {
-	var err error
-	var f *os.File
-
-	_, err = os.Stat(Filename)
+	f, err := os.OpenFile(Filename, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			slog.Debug("creating new log", "path", Filename)
-
-			if f, err = os.Create(Filename); err != nil {
-				return fmt.Errorf("cannot create new log file: %w", err)
-			}
-
-			h := Header + fmt.Sprintf("#CLIENT/%s on %s", l.client, l.device)
-			if _, err = f.WriteString(h + "\n"); err != nil {
-				return fmt.Errorf("cannot write log header: %w", err)
-			}
-		} else {
-			return fmt.Errorf("cannot stat log file: %w", err)
-		}
+		return fmt.Errorf("cannot open log file: %w", err)
 	}
+	defer f.Close()
 
-	if f == nil {
-		f, err = os.OpenFile(Filename, os.O_APPEND|os.O_RDWR, 0644)
-		if err != nil {
-			return fmt.Errorf("cannot open existing log file: %w", err)
-		}
-		defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("cannot stat log file: %w", err)
 	}
-
-	if _, err = f.WriteString(s + "\n"); err != nil {
+	entry := s + "\n"
+	if info.Size() == 0 {
+		entry = Header + fmt.Sprintf("#CLIENT/%s on %s\n", l.client, l.device) + entry
+	}
+	if _, err := f.WriteString(entry); err != nil {
 		return fmt.Errorf("cannot add log entry: %w", err)
 	}
-
 	return nil
 }

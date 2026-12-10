@@ -4,9 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
-	"strconv"
 	"strings"
-	"time"
 )
 
 var ContentURIMarker = "] content URI: "
@@ -26,7 +24,6 @@ var StorageMountedMarker = "storage[Internal], status[Mounted]"
 var TrackDestroyedMarker = "] has been destroyed"
 var TrackCreatedMarker = "] has been created"
 var SoundServiceTrackSubstring = "] Track["
-var SleepForTestsMarker = "SLEEP FOR "
 
 var Markers = map[string]func(string) string{
 	ContentURIMarker:        GetContentPath,
@@ -37,15 +34,6 @@ var Markers = map[string]func(string) string{
 	StorageMountedMarker:    StorageMounted,
 	TrackDestroyedMarker:    TrackDestroyed,
 	TrackCreatedMarker:      TrackCreated,
-	SleepForTestsMarker:     SleepForTests,
-}
-
-func SleepForTests(s string) string {
-	if !strings.Contains(s, SleepForTestsMarker) {
-		return ""
-	}
-	return s[len(SleepForTestsMarker):]
-
 }
 
 func EndOfStream(s string) string {
@@ -101,27 +89,33 @@ func StorageMounted(s string) string {
 }
 
 func TrackDestroyed(s string) string {
-	if !strings.Contains(s, TrackDestroyedMarker) {
-		return ""
-	}
-
-	start := strings.Index(s, SoundServiceTrackSubstring) + len(SoundServiceTrackSubstring)
-	end := strings.Index(s[start+1:], "]") + start + 1
-	trackID := s[start:end]
-
-	return trackID
+	return soundServiceTrackID(s, TrackDestroyedMarker)
 }
 
 func TrackCreated(s string) string {
-	if !strings.Contains(s, TrackCreatedMarker) {
+	return soundServiceTrackID(s, TrackCreatedMarker)
+}
+
+func soundServiceTrackID(s, marker string) string {
+	_, tail, ok := strings.Cut(s, SoundServiceTrackSubstring)
+	if !ok {
 		return ""
 	}
 
-	start := strings.Index(s, SoundServiceTrackSubstring) + len(SoundServiceTrackSubstring)
-	end := strings.Index(s[start+1:], "]") + start + 1
-	trackID := s[start:end]
-
+	trackID, _, ok := strings.Cut(tail, marker)
+	if !ok || strings.Contains(trackID, "]") {
+		return ""
+	}
 	return trackID
+}
+
+func playerStateName(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if len(value) < 3 || value[0] != '[' || value[len(value)-1] != ']' {
+		return "", false
+	}
+	name := value[1 : len(value)-1]
+	return name, strings.HasPrefix(name, "OMX_State") && !strings.ContainsAny(name, "[]")
 }
 
 type Event interface {
@@ -170,7 +164,8 @@ type EventTrackCreated struct {
 func (EventTrackCreated) String() {}
 
 type LogParser struct {
-	subs []chan Event
+	subs    []chan Event
+	streams playbackStreams
 }
 
 func (l *LogParser) Subscribe(e *chan Event) {
@@ -178,51 +173,64 @@ func (l *LogParser) Subscribe(e *chan Event) {
 }
 
 func (l *LogParser) Parse(s string) error {
-	value := ""
+	s = strings.TrimSuffix(s, "\r")
 	mark := ""
-	for marker, v := range Markers {
-		if strings.Contains(s, marker) {
-			value = v(s)
+	firstMarker := len(s)
+	for marker := range Markers {
+		if index := strings.Index(s, marker); index >= 0 && index < firstMarker {
 			mark = marker
-			break
+			firstMarker = index
 		}
 	}
+	if mark == "" {
+		return nil
+	}
+	value := Markers[mark](s)
+	// URI and EOS markers start at the closing bracket of the thread ID.
+	header := s[:firstMarker+1]
 
 	var event Event
 	switch mark {
 	case PreparedTrackMarker:
-		event = EventPreparing{}
+		// Sony's prepare message has no URI or component thread. Ignore it
+		// during a system sound so it cannot change the pending music track.
+		if !l.streams.systemSoundActive() {
+			event = EventPreparing{}
+		}
 	case ContentURIMarker:
-		event = EventContentURI{URI: value}
+		if value != "" && !l.streams.ignoreURI(header, value) {
+			event = EventContentURI{URI: value}
+		}
 	case EndOfStreamMarker:
-		event = EventEndOfStream{}
+		if !l.streams.ignoreEndOfStream(header) {
+			event = EventEndOfStream{}
+		}
 	case PlayerStateMarker:
-		states := strings.Split(value, "->")
-		if len(states) != 2 {
-			return fmt.Errorf("cannot split player state in 2 by ->: %s; %s", value, s)
+		from, to, separated := strings.Cut(value, "->")
+		before, fromOK := playerStateName(from)
+		after, toOK := playerStateName(to)
+		if !separated || !fromOK || !toOK {
+			return fmt.Errorf("malformed player state change: %q", value)
 		}
 
-		event = EventPlayerStateChange{
-			Before: states[0][1 : len(states[0])-1],
-			After:  states[1][1 : len(states[1])-1],
+		if !l.streams.ignoreState(header, before, after) {
+			event = EventPlayerStateChange{Before: before, After: after}
 		}
 	case StorageMountedMarker:
+		l.streams = playbackStreams{}
 		event = EventStorageMounted{}
 		slog.Debug("storage mounted")
 	case StorageUnmountingMarker:
 		event = EventStorageUnmounting{}
 		slog.Debug("storage unmounting")
 	case TrackDestroyedMarker:
-		event = EventTrackDestroyed{TrackID: value}
-	case TrackCreatedMarker:
-		event = EventTrackCreated{TrackID: value}
-	case SleepForTestsMarker:
-		d, err := strconv.ParseInt(value, 10, 32)
-		if err != nil {
-			slog.Error("cannot parse")
+		if value != "" {
+			event = EventTrackDestroyed{TrackID: value}
 		}
-
-		time.Sleep(time.Millisecond * time.Duration(d))
+	case TrackCreatedMarker:
+		if value != "" {
+			event = EventTrackCreated{TrackID: value}
+		}
 	}
 
 	if event == nil {

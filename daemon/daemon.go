@@ -40,7 +40,7 @@ func SetupLog() {
 		level = slog.LevelDebug
 	}
 
-	if _, err := os.Open("/tmp/scrd"); err == nil {
+	if _, err := os.Stat("/tmp/scrd"); err == nil {
 		level = slog.LevelDebug
 	}
 
@@ -50,8 +50,13 @@ func SetupLog() {
 		ReplaceAttr: nil,
 	}
 
-	var th slog.Handler
-	th = slog.NewTextHandler(os.Stdout, opts)
+	var th slog.Handler = slog.NewTextHandler(os.Stdout, opts)
+	if eventTracePath != "" {
+		th = eventTraceHandler{
+			console: th,
+			trace:   slog.NewTextHandler(&eventTraceFile{path: eventTracePath}, &slog.HandlerOptions{Level: slog.LevelDebug}),
+		}
+	}
 
 	nl := slog.New(th)
 	slog.SetDefault(nl)
@@ -78,14 +83,11 @@ func Start() error {
 	if err != nil {
 		return fmt.Errorf("cannot open log file: %w", err)
 	}
+	defer f.Close()
 
 	b := bufio.NewReader(f)
 	logEntries := make(chan string)
 	errCh := make(chan error)
-
-	go audioplayer.ErrHandler(errCh)
-
-	go logreader.Read(b, logEntries, logreader.BufRead, errCh)
 
 	r, err := resolver.New()
 	if err != nil {
@@ -111,11 +113,17 @@ func Start() error {
 	pp := parser.LogParser{}
 	pp.Subscribe(player.Consumer())
 
+	stop := make(chan struct{})
+	go audioplayer.ErrHandler(errCh)
+	go logreader.Read(b, logEntries, logreader.BufRead, errCh)
 	go func() {
-		for {
-			select {
-			case line := <-logEntries:
-				errCh <- pp.Parse(line)
+		defer close(stop)
+		for line := range logEntries {
+			if eventTracePath != "" {
+				tracePlaybackLine(line)
+			}
+			if err := pp.Parse(line); err != nil {
+				errCh <- err
 			}
 		}
 	}()
@@ -124,7 +132,6 @@ func Start() error {
 	s.WithAudioPlayer(player)
 	go s.Start()
 
-	stop := make(chan struct{})
 	player.Consume(stop, errCh)
 
 	return nil

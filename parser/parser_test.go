@@ -10,6 +10,48 @@ import (
 	"testing"
 )
 
+func TestLogParserRecoversFromMalformedLines(t *testing.T) {
+	pp := &LogParser{}
+	events := make(chan Event, 8)
+	pp.Subscribe(&events)
+
+	for _, line := range []string{PlayerStateMarker + "->", PlayerStateMarker + "[OMX_StatePause]->[", PlayerStateMarker + "->[]"} {
+		if err := pp.Parse(line); err == nil {
+			t.Errorf("accepted malformed state change %q", line)
+		}
+	}
+	for _, line := range []string{TrackDestroyedMarker, SoundServiceTrackSubstring + TrackCreatedMarker, ContentURIMarker} {
+		if err := pp.Parse(line); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(events) != 0 {
+		t.Fatalf("received %d events from incomplete lines", len(events))
+	}
+
+	uri := "/data/mnt/internal/MUSIC/Live" + EndOfStreamMarker + " sample.flac"
+	if err := pp.Parse(ContentURIMarker + uri); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("received %d events after valid line", len(events))
+	}
+	if event := <-events; event != (EventContentURI{URI: uri}) {
+		t.Fatalf("unexpected event: %+v", event)
+	}
+}
+
+func FuzzParseLogLine(f *testing.F) {
+	f.Add(PlayerStateMarker + "->")
+	f.Add(PlayerStateMarker + "[OMX_StatePause]->[OMX_StateExecuting]")
+	f.Add(SoundServiceTrackSubstring + TrackDestroyedMarker)
+	f.Add(ContentURIMarker + "/opt2/systemsound/WM_BEEP_Start.wav")
+	f.Fuzz(func(t *testing.T, line string) {
+		pp := LogParser{}
+		_ = pp.Parse(line)
+	})
+}
+
 func TestGetContentPath(t *testing.T) {
 	type args struct {
 		s string

@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"log/slog"
 	"net"
 	"os"
@@ -58,10 +57,12 @@ func (s *Server) Start() {
 	}()
 
 	fmt.Printf("started socket server on %s\n", s.socketAddr)
+	defer socket.Close()
 	for {
 		conn, err := socket.Accept()
 		if err != nil {
-			log.Fatal(err)
+			slog.Error("cannot accept socket connection", "err", err.Error())
+			return
 		}
 
 		// Handle the connection in a separate goroutine.
@@ -85,9 +86,9 @@ func (s *Server) Start() {
 				}
 
 				if bytes.Equal(CMDStatusBatchAll, buf[:n]) {
-					state := ""
-					var ok bool
-					if state, ok = StateByID[s.player.State]; !ok {
+					stateID, track, content := s.player.Snapshot()
+					state, ok := StateByID[stateID]
+					if !ok {
 						state = "stop"
 					}
 
@@ -108,15 +109,15 @@ func (s *Server) Start() {
 							"OK\n",
 						50,
 						state,
-						s.player.CurrentTrack.PlayingFor,
-						s.player.CurrentContent.Bitrate/1000,
-						s.player.CurrentContent.Duration,
-						s.player.CurrentTrack.ContentURI,
-						s.player.CurrentContent.SampleRate, s.player.CurrentContent.BitDepth, s.player.CurrentContent.Channels,
-						s.player.CurrentContent.Artist,
-						s.player.CurrentContent.Album,
-						s.player.CurrentContent.Track,
-						s.player.CurrentContent.TrackNumber,
+						track.PlayingFor,
+						content.Bitrate/1000,
+						content.Duration,
+						track.ContentURI,
+						content.SampleRate, content.BitDepth, content.Channels,
+						content.Artist,
+						content.Album,
+						content.Track,
+						content.TrackNumber,
 					)
 					conn.Write([]byte(res))
 				}

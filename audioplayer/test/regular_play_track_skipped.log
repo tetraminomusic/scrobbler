@@ -203,7 +203,7 @@ SLEEP FOR 500
 01-08 02:31:00.560 I/hagodaemon(  280): [T|  314|b3e0d460|AHAL|AudioHalAdlerAlsa.cc:478] not opened
 
 track plays for a while
-SLEEP FOR 30
+SLEEP FOR 65
 "next" press, track is skipped, event sent
 
 01-08 02:31:04.787 I/hagodaemon(  278): [I|  307|b6cc3000|PLYRSRVC|PlayerServiceService.cc:373|PlayController_ChangePlayState] Enter
