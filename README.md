@@ -1,66 +1,109 @@
-Scrobbler
-=========
+# Walkman Scrobbler
 
-Scrobbler for Linux-based NW Series WALKMAN® portable players.
+Keep a listening history on your Sony Walkman and browse it from the music library. See which tracks you played most this week, which albums you returned to all year, or how your favorite artists rank by total track duration.
 
-Creates `.scrobbler.log` on internal storage.
+**[Download Statistics r5 for Windows](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r5/NW-A55-Stock-Statistics-Summary-r5.zip)** · [Release notes](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r5) · [Installation](#install-statistics-r5) · [How plays count](#how-plays-count)
 
-### NW-A55 changes
+Two components work together. **Scrobbler** runs in the background and saves plays and skips to `.scrobbler.log`. **Native Statistics** is an optional screen that reads that history directly on the player. The r5 download contains the Statistics add-on and requires Scrobbler to be installed first.
 
-This is a modified version of [unknown321/scrobbler](https://github.com/unknown321/scrobbler).
-The changes dated 2026-12-10 include microSD metadata lookup, filtering of
-Beep Settings playback events, and fixes for pause/resume, repeat, and gapless
-transitions. The original license and attribution are in [LICENSE](./LICENSE).
+## Native Statistics
 
-Listened (`L`) and skipped (`S`) tracks from microSD were verified on an NW-A55
-running stock firmware 1.02 with Beep Settings enabled. The repeat and
-pause/resume changes were tested against playback logs. Automatic repeat and
-manual restart were covered by tests. Seek-to-start with the progress slider
-still needs an on-device check.
+**Sony NW-A55 · Stock firmware 1.02 · Russian interface**
 
-### Upstream device support
+Open **Library → Статистика** to see your listening summary. The tile appears after the last library category, sometimes on the next page. It uses Sony’s existing interface and works without Wampy or Walkman One.
 
-| Device          | Stock | Walkman One | Notes                          |
-|-----------------|-------|-------------|--------------------------------|
-| NW-A50          | ✅     | ✅           |                                |
-| └──NW-A50Z      | ✅     | n/a         | mod is unavailable             |
-| NW-A40          | ✅     | ✅           | community tested               |
-| └──[A50 mod][1] | ✅     | n/a         |                                |
-| NW-A30          | ?     | ✅           | build available, needs testing |
-| NW-ZX300        | ?     | ?           | build available, needs testing |
-| NW-WM1A/Z       | ?     | ?           | build available, needs testing |
-| DMP-Z1          | ?     | n/a         | build available, needs testing |
+| Weekly track chart | Artists by duration | Custom date range |
+| :---: | :---: | :---: |
+| <img src="images/statistics/walkman-r5.png" width="240" alt="NW-A55 showing 76 plays, total track duration and album covers"> | <img src="images/statistics/artists-qt.png" width="240" alt="Artist rankings sorted by total track duration"> | <img src="images/statistics/dates-qt.png" width="240" alt="Day, month and year wheels for choosing a date range"> |
 
-[1]: https://www.mrwalkman.com/p/nw-a40-stock-update.html
+*The first screenshot comes from an NW-A55. The other two show the r5 interface running in desktop Qt with sample data.*
 
-### Build
+### Explore your history
 
-#### Requirements
-- make
-- Go >= 1.22.1
+- **Choose a period.** Pick the current week, current month, a calendar year, all time, or a date range. Weeks start on Monday. Custom ranges include both dates.
+- **Swipe between charts.** Switch between tracks (`Треки`), artists (`Артисты`) and albums (`Альбомы`). Tap the sorting control to switch between play count and total track duration.
+- **Open an artist or album.** To find your most played Depeche Mode song in 2026, choose `Год` → `2026` → `Применить`, open `Артисты`, select Depeche Mode and sort by `По прослушиваниям`.
+- **Use the bottom bar.** Back moves up one level. Library returns to the category grid. Now Playing opens the current track. The toolbox opens Sony’s options menu over the current screen.
 
-```shell
-make build
+Artwork comes from the Walkman library. Statistics matches the artist, album and track title, so existing log entries can show covers even if they contain no file path. After inserting a microSD card, wait for the library scan to finish, then reopen Statistics. Allow up to 15 seconds for covers to load.
+
+## Install Statistics r5
+
+> [!WARNING]
+> The installer modifies the boot image. Use it only on an **NW-A55 running stock Sony firmware 1.02** with Scrobbler already installed. Charge the player and keep a full WBRT backup on your computer. Recovery depends on access to MediaTek mode.
+
+1. If you are starting from scratch, follow the [Scrobbler installation guide](INSTALL.md) first. Play a track and check for `.scrobbler.log` beside `MUSIC` on internal storage.
+2. Extract the [r5 ZIP](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r5/NW-A55-Stock-Statistics-Summary-r5.zip) on Windows. You can install over r4 directly.
+3. Connect the player in USB mass storage mode. Run the extracted installer, choose **Install** and verify that the target is the internal **WALKMAN** drive. Leave the cable connected throughout the update.
+4. After the player restarts, open the music library. Statistics starts automatically on subsequent boots.
+
+<details>
+<summary>Update conflicts, troubleshooting and removal</summary>
+
+- **An update file is already present.** Confirm the previous update finished successfully. Move leftover `NW_WM_FW.UPG` or `userdata.tar.gz` files to your computer before retrying. Never interrupt a pending update.
+- **The tile is missing.** Check the next library page and read `walkman-stats-boot.log` on internal storage. If the history exceeds 8 MiB, r5 leaves the stock interface active. Back up your log before archiving older entries.
+- **Temporarily disable Statistics.** Copy `WALKMAN-STATS-OFF` from the ZIP to the root of **WALKMAN** and restart the player. Remove the marker and restart to enable Statistics again.
+- **Remove Statistics.** Run the same installer and choose **Uninstall**. The Scrobbler service and listening history stay on the player.
+
+</details>
+
+## Scrobbler
+
+This fork of [unknown321/scrobbler](https://github.com/unknown321/scrobbler) adds microSD metadata lookup, filters system sounds with **Beep Settings** enabled, and improves handling of pauses, repeats and gapless transitions. It stores a single UTF-8 log on internal storage for music from both drives.
+
+### How plays count
+
+| Log entry | When it is recorded | Effect on Statistics |
+| --- | --- | --- |
+| `L` · Listened | Playback reaches half the track length, rounded down to whole seconds. | Adds one play and the full track duration. |
+| `S` · Skipped | You change tracks after more than two seconds but before the listening threshold. | Excluded from the charts and duration totals. |
+
+For a four-minute track, two minutes of playback earn one `L`. The chart then adds **four minutes**. The duration total estimates the length of the tracks you played. Actual listening time may differ.
+
+**Does rewinding count twice?** Dragging the progress slider back during the same playback session does not reset the counter. Automatic repeat or a fresh start that reopens the file can earn another `L` after the threshold is reached again. Pause and resume preserve progress.
+
+### Read the log on Windows
+
+Connect the Walkman and run [Show-WalkmanHistory.ps1](Show-WalkmanHistory.ps1) from PowerShell. It shows play and skip counts alongside timestamps, artists, albums and tracks. The default time zone is Moscow. To inspect a saved copy in another Windows time zone, use the second command.
+
+```powershell
+.\Show-WalkmanHistory.ps1
+.\Show-WalkmanHistory.ps1 -LogPath ".\.scrobbler.log" -TimeZone "GMT Standard Time"
 ```
 
-### Release
+## Development
 
-```shell
-git submodule update --recursive --init
+Build the background service with Go 1.22.1 or later and Make. The release target uses the [nw-installer](https://github.com/unknown321/nw-installer) submodule and writes packages to `release/`.
+
+```sh
+git submodule update --init --recursive
+go test ./...
+make build
 make release
 ```
 
-Grab Windows installer/UPG files from `release` directory.
+The [Statistics source](stock-statistics/) has a separate build. [build_resources.py](stock-statistics/build_resources.py) verifies the stock player executable before patching a copy. [build_package.py](stock-statistics/build_package.py) needs a local 1.02 firmware audit, reference updater files, the ARMv7 [cover helper](stock-statistics/coverindex/), Node.js and NSIS. The repository excludes device backups, media databases and personal playback logs.
 
-### Installation
+<details>
+<summary>Upstream Scrobbler compatibility</summary>
 
-See [INSTALL.md](./INSTALL.md)
+These entries describe the upstream logging service. **Statistics r5 supports only the NW-A55 on stock 1.02.**
 
-### Usage
-Play some tracks and check for `.scrobbler.log` in the root of the player's
-internal storage. Count the rows marked `L` for listening statistics. Rows
-marked `S` are skipped tracks.
+| Device | Stock | Walkman One | Notes |
+| --- | --- | --- | --- |
+| NW-A50 | Yes | Yes | |
+| NW-A50Z | Yes | N/A | Walkman One unavailable |
+| NW-A40 | Yes | Yes | Community tested |
+| [A50 mod for NW-A40](https://www.mrwalkman.com/p/nw-a40-stock-update.html) | Yes | N/A | |
+| NW-A30 | Unconfirmed | Yes | Stock build needs testing |
+| NW-ZX300 | Unconfirmed | Unconfirmed | Needs testing |
+| NW-WM1A/Z | Unconfirmed | Unconfirmed | Needs testing |
+| DMP-Z1 | Unconfirmed | N/A | Needs testing |
 
-### See also
+</details>
 
-https://github.com/unknown321/wampy
+## Credits and license
+
+Original Scrobbler by [unknown321](https://github.com/unknown321/scrobbler). NW-A55 changes and Native Statistics by [tetraminomusic](https://github.com/tetraminomusic).
+
+The project retains the upstream [GNU GPLv3 with the Commons Clause v1.0 condition](LICENSE). This is an independent community project.

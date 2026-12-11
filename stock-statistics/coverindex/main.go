@@ -1,0 +1,267 @@
+// The statistics page opens "request" when it needs fresh artwork. Keep the
+// database closed between requests, including during USB mass storage mode.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/jpeg"
+	_ "image/png"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const (
+	maxBytes    = 4 << 20
+	maxPictures = 384
+	maxTracks   = 12000
+)
+
+type tags [3]string
+
+type source struct {
+	ID           uint32
+	File         string
+	Offset, Size int64
+}
+
+type match struct {
+	Tags    tags   `json:"tags"`
+	ID      uint32 `json:"id"`
+	Picture int    `json:"picture"`
+}
+
+type index struct {
+	Tracks   []match  `json:"tracks"`
+	Pictures []string `json:"pictures"`
+}
+
+func played(path string) (map[tags]int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	wanted := make(map[tags]int)
+	scanner := bufio.NewScanner(io.LimitReader(f, 8<<20))
+	for scanner.Scan() {
+		row := strings.SplitN(scanner.Text(), "\t", 8)
+		if len(row) < 7 || row[5] != "L" || row[2] == "" {
+			continue
+		}
+		if row[0] == "" {
+			row[0] = "Unknown Artist"
+		}
+		if row[1] == "" {
+			row[1] = "Без альбома"
+		}
+		wanted[tags{row[0], row[1], row[2]}]++
+		if len(wanted) >= maxTracks {
+			break
+		}
+	}
+	return wanted, scanner.Err()
+}
+
+func lookup(ctx context.Context, database string, wanted map[tags]int) (map[tags]source, error) {
+	dbPath := filepath.ToSlash(database)
+	if filepath.VolumeName(database) != "" && !strings.HasPrefix(dbPath, "/") {
+		dbPath = "/" + dbPath
+	}
+	uri := url.URL{Scheme: "file", Path: dbPath, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)"}
+	db, err := sql.Open("sqlite", uri.String())
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `
+        SELECT b.object_id,COALESCE(a.value,''),COALESCE(l.value,''),b.title,
+               COALESCE(i.value,''),COALESCE(i.dataoffset,0),COALESCE(i.datasize,0)
+        FROM object_body b
+        LEFT JOIN artists a ON a.id=b.artist_id
+        LEFT JOIN albums l ON l.id=b.album_id
+        LEFT JOIN images i ON i.id=COALESCE(NULLIF(b.othumb_id,0),b.mthumb_id)
+        WHERE b.media_type=1 AND b.title<>'' AND b.object_id BETWEEN 1 AND 4294967295
+          AND (b.othumb_id>0 OR b.mthumb_id>0)
+        ORDER BY b.object_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	found := make(map[tags]source)
+	for rows.Next() {
+		var key tags
+		var s source
+		if err := rows.Scan(&s.ID, &key[0], &key[1], &key[2], &s.File, &s.Offset, &s.Size); err != nil {
+			return nil, err
+		}
+		for i := range key {
+			key[i] = strings.ReplaceAll(key[i], "\t", "")
+		}
+		if key[0] == "" {
+			key[0] = "Unknown Artist"
+		}
+		if key[1] == "" {
+			key[1] = "Без альбома"
+		}
+		if wanted[key] > 0 && found[key].ID == 0 {
+			found[key] = s
+		}
+	}
+	return found, rows.Err()
+}
+
+// Only use Sony's media roots. Images may be embedded in the track or in a
+// separate file. Sony supplies the byte range for the embedded image.
+func mediaPaths(name string) []string {
+	name = filepath.ToSlash(filepath.Clean(name))
+	for _, pair := range [][2]string{
+		{"/data/mnt/internal/", "/contents/"},
+		{"/data/mnt/external/", "/contents_ext/"},
+		{"/data/mnt/external1/", "/contents_ext1/"},
+	} {
+		for _, prefix := range pair {
+			if rel, ok := strings.CutPrefix(name, prefix); ok && rel != "" {
+				return []string{pair[0] + rel, pair[1] + rel}
+			}
+		}
+	}
+	return nil
+}
+
+func thumbnail(s source, open func(string) (*os.File, error)) (string, error) {
+	if s.Offset < 0 || s.Size < 0 || s.Size > maxBytes {
+		return "", fmt.Errorf("invalid image range")
+	}
+	var file *os.File
+	for _, name := range mediaPaths(s.File) {
+		f, err := open(name)
+		if err == nil {
+			file = f
+			break
+		}
+	}
+	if file == nil {
+		return "", os.ErrNotExist
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() || s.Offset >= stat.Size() {
+		return "", fmt.Errorf("unavailable image")
+	}
+	if s.Size == 0 {
+		s.Size = stat.Size() - s.Offset
+	}
+	if s.Size > maxBytes || s.Size > stat.Size()-s.Offset {
+		return "", fmt.Errorf("image too large or truncated")
+	}
+	reader := io.NewSectionReader(file, s.Offset, s.Size)
+	config, _, err := image.DecodeConfig(reader)
+	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > 4000000/config.Height {
+		return "", fmt.Errorf("unsupported image dimensions")
+	}
+	if _, err = reader.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	img, _, err := image.Decode(reader)
+	if err != nil {
+		return "", err
+	}
+	const side = 64
+	small := image.NewRGBA(image.Rect(0, 0, side, side))
+	for y := 0; y < side; y++ {
+		for x := 0; x < side; x++ {
+			small.Set(x, y, img.At(x*config.Width/side, y*config.Height/side))
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, small, &jpeg.Options{Quality: 85}); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+}
+
+func albumKey(key tags) [2]string {
+	if key[1] == "Без альбома" {
+		return [2]string{key[0], key[1] + "\x00" + key[2]}
+	}
+	return [2]string{key[0], key[1]}
+}
+
+func generate(db, history, output string, open func(string) (*os.File, error)) error {
+	wanted, err := played(history)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	found, err := lookup(ctx, db, wanted)
+	if err != nil {
+		return err
+	}
+	result := index{Tracks: []match{}, Pictures: []string{}}
+	albums := make(map[[2]string]int)
+	size := 0
+	keys := make([]tags, 0, len(found))
+	for key := range found {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if wanted[keys[i]] != wanted[keys[j]] {
+			return wanted[keys[i]] > wanted[keys[j]]
+		}
+		return found[keys[i]].ID < found[keys[j]].ID
+	})
+	for _, key := range keys {
+		s := found[key]
+		album := albumKey(key)
+		picture := albums[album]
+		if picture == 0 && len(result.Pictures) < maxPictures && size < 2<<20 && ctx.Err() == nil {
+			if encoded, err := thumbnail(s, open); err == nil {
+				size += len(encoded)
+				result.Pictures = append(result.Pictures, encoded)
+				picture = len(result.Pictures)
+				albums[album] = picture
+			}
+		}
+	}
+	for _, key := range keys {
+		result.Tracks = append(result.Tracks, match{key, found[key].ID, albums[albumKey(key)]})
+	}
+	data, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxBytes {
+		return fmt.Errorf("index exceeds limit")
+	}
+	f, err := os.CreateTemp(filepath.Dir(output), ".covers-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if err = f.Chmod(0644); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), output)
+}
