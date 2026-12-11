@@ -11,8 +11,8 @@ Rectangle {
     signal pageReady(var page)
 
     property url historySource: "file:///contents/.scrobbler.log"
-    property url coverSource: "file:///tmp/walkman-stats-v10/index.json"
-    property url coverRequest: "file:///tmp/walkman-stats-v10/request"
+    property url coverSource: "file:///tmp/walkman-stats-v11/index.json"
+    property url coverRequest: "file:///tmp/walkman-stats-v11/request"
     property var today: new Date()
     property int year: today.getUTCFullYear()
     property string periodMode: "week"

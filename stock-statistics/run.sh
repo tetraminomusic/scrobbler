@@ -1,6 +1,6 @@
 #!/bin/sh
 BB=/xbin/busybox
-payload=/system/vendor/unknown321/walkman-stats-v10
+payload=/system/vendor/unknown321/walkman-stats-v11
 stock=/system/vendor/sony/bin/HgrmMediaPlayerApp
 hook='    exec /bin/sh /init.walkman-stats.sh'
 sha_matches() {

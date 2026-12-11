@@ -15,7 +15,7 @@ from build_resources import build
 
 SOURCE = Path(__file__).resolve().parent
 BOOTSTRAP_HASH = "29b4a931c1e8c012e7c3e7e18920cb3e4a5e187c61d1616d4b58e59d4fe2529e"
-NAME = "NW-A55-Stock-Statistics-Summary-r10"
+NAME = "NW-A55-Stock-Statistics-Summary-r11"
 DATA_FILES = ("StatsPage.qml", "StatsButton.qml", "StatsGlyph.qml", "StatsTile.qml",
               "StatsWheel.qml", "Stats.js", "StatsWorker.js")
 
@@ -76,11 +76,11 @@ def main():
     files["scrobbler"] = scrobbler
     for name, (_, chunk, _) in chunks.items():
         files[name + ".block"] = chunk
-    files["product_info"] = b"NW-A55 stock 1.02 Statistics Summary revision 10\n"
+    files["product_info"] = b"NW-A55 stock 1.02 Statistics Summary revision 11\n"
     tarball(out / "userdata.tar.gz", files)
     tarball(out / "userdata.uninstaller.tar.gz", {
         "run.sh": (SOURCE / "uninstall.sh").read_text(encoding="utf-8").encode("utf-8"),
-        "product_info": b"NW-A55 Statistics Summary revision 10 removal\n",
+        "product_info": b"NW-A55 Statistics Summary revision 11 removal\n",
     })
 
     windows = out / "windows"

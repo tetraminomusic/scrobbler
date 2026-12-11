@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-install-") as directory
     system = root / "system"
     vendor = system / "vendor/unknown321"
     app = system / "vendor/sony/bin/HgrmMediaPlayerApp"
-    patched = vendor / "walkman-stats-v10"
+    patched = vendor / "walkman-stats-v11"
     disabled = storage / "WALKMAN-STATS-OFF"
     bind_log = root / "bind.log"
     for path in (tools, ramdisk, storage, vendor / "bin", app.parent):
@@ -57,7 +57,7 @@ esac
     hook = "    exec /bin/sh /init.walkman-stats.sh\n"
     init = ramdisk / "init.rc"
     init.write_text(original_init.replace("    class_start hagoromo\n", hook + "    class_start hagoromo\n"))
-    prior = vendor / "walkman-stats-v9"
+    prior = vendor / "walkman-stats-v10"
     prior.mkdir()
     (prior / "StatsPage.qml").write_text("prior summary")
     boot = ramdisk / "init.walkman-stats.sh"
@@ -84,7 +84,7 @@ esac
             "/xbin/busybox": str(busybox),
             "/contents": str(storage),
             "/opt2/stock/conf_bk": str(root / "unsupported-conf"),
-            "/tmp/walkman-stats-v10": str(root / "covers"),
+            "/tmp/walkman-stats-v11": str(root / "covers"),
             "/db/MTPDB.dat": str(root / "unused.db"),
         }
         for before, after in substitutions.items():

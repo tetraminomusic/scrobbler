@@ -6,7 +6,7 @@ import struct
 import zlib
 
 STOCK_HASH = "060113187ae47c839af6b2388d286bae46f411ffe8721f15a48424cf204725dc"
-RUNTIME = "/system/vendor/unknown321/walkman-stats-v10"
+RUNTIME = "/system/vendor/unknown321/walkman-stats-v11"
 CONTENTS_AT = 6501641
 LIBRARY_AT = 6258049
 

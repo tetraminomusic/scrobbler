@@ -179,3 +179,37 @@ func TestTickStopsAfterResolutionOnPause(t *testing.T) {
 		t.Fatal("the ticker did not resume")
 	}
 }
+
+func TestTickerParksAfterCountAndResumesForSeekOrRepeat(t *testing.T) {
+	p := New().WithState(StateExecuting).WithClock(&staticClock{}).
+		WithResolver(&DumbResolver{duration: 120}).
+		WithPlayerEventEmitter(make(chan playerevents.PlayerEvent, 8))
+	p.SetContentURI("/data/mnt/external/MUSIC/song.mp3")
+	tick := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			if !p.needsTick() {
+				t.Fatal("ticker parked before the end of the active interval")
+			}
+			if err := p.Tick(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	tick(60)
+	if p.needsTick() {
+		t.Fatal("a counted track kept its ticker")
+	}
+	p.noteSeek()
+	tick(127)
+	if p.needsTick() {
+		t.Fatal("a seek kept its ticker beyond the confirmation window")
+	}
+	p.noteSeek()
+	tick(3)
+	p.endOfStream(120000000)
+	tick(60)
+	if len(p.emitter) != 2 || p.needsTick() {
+		t.Fatal("repeat did not emit exactly one new listen and park the ticker again")
+	}
+}

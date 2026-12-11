@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"reflect"
@@ -271,8 +272,11 @@ func (l *LogParser) Parse(s string) error {
 		return nil
 	}
 
+	debug := slog.Default().Enabled(context.Background(), slog.LevelDebug)
 	for n, sub := range l.subs {
-		slog.Debug("parser sending", "event", reflect.TypeOf(event).String(), "subscriber", n, "data", fmt.Sprintf("%+v", event))
+		if debug {
+			slog.Debug("parser sending", "event", reflect.TypeOf(event).String(), "subscriber", n, "data", fmt.Sprintf("%+v", event))
+		}
 		sub <- event
 	}
 

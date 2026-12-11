@@ -2,9 +2,9 @@
 
 Keep a listening history on your Sony Walkman and browse it from the music library. See which tracks you played most this week, which albums you returned to all year, or how your favorite artists rank by total track duration.
 
-**[Download Statistics r5 for Windows](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r5/NW-A55-Stock-Statistics-Summary-r5.zip)** · [Release notes](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r5) · [Installation](#install-statistics-r5) · [How plays count](#how-plays-count)
+**[Download Statistics for Windows](https://github.com/tetraminomusic/scrobbler/releases/latest)** · [Installation guide](INSTALL-STATISTICS.md) · [How plays count](#how-plays-count)
 
-Two components work together. **Scrobbler** runs in the background and saves plays and skips to `.scrobbler.log`. **Native Statistics** is an optional screen that reads that history directly on the player. The r5 download contains the Statistics add-on and requires Scrobbler to be installed first.
+**Scrobbler** saves plays and skips to `.scrobbler.log`. **Native Statistics** is an optional screen that reads that history directly on the player. Install Scrobbler first. The current Statistics package updates the existing logging service as part of setup.
 
 ## Native Statistics
 
@@ -25,27 +25,11 @@ Open **Library → Статистика** to see your listening summary. The til
 - **Open an artist or album.** To find your most played Depeche Mode song in 2026, choose `Год` → `2026` → `Применить`, open `Артисты`, select Depeche Mode and sort by `По прослушиваниям`.
 - **Use the bottom bar.** Back moves up one level. Library returns to the category grid. Now Playing opens the current track. The toolbox opens Sony’s options menu over the current screen.
 
-Artwork comes from the Walkman library. Statistics matches the artist, album and track title, so existing log entries can show covers even if they contain no file path. After inserting a microSD card, wait for the library scan to finish, then reopen Statistics. Allow up to 15 seconds for covers to load.
+Artwork comes from the Walkman library. Statistics matches the artist, album and track title, so existing log entries can show covers even if they contain no file path. It prepares artwork for visible rows after scrolling stops and reuses thumbnails when available. After inserting a microSD card, wait for the library scan to finish, then reopen Statistics.
 
-## Install Statistics r5
+## Install Statistics
 
-> [!WARNING]
-> The installer modifies the boot image. Use it only on an **NW-A55 running stock Sony firmware 1.02** with Scrobbler already installed. Charge the player and keep a full WBRT backup on your computer. Recovery depends on access to MediaTek mode.
-
-1. If you are starting from scratch, follow the [Scrobbler installation guide](INSTALL.md) first. Play a track and check for `.scrobbler.log` beside `MUSIC` on internal storage.
-2. Extract the [r5 ZIP](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r5/NW-A55-Stock-Statistics-Summary-r5.zip) on Windows. You can install over r4 directly.
-3. Connect the player in USB mass storage mode. Run the extracted installer, choose **Install** and verify that the target is the internal **WALKMAN** drive. Leave the cable connected throughout the update.
-4. After the player restarts, open the music library. Statistics starts automatically on subsequent boots.
-
-<details>
-<summary>Update conflicts, troubleshooting and removal</summary>
-
-- **An update file is already present.** Confirm the previous update finished successfully. Move leftover `NW_WM_FW.UPG` or `userdata.tar.gz` files to your computer before retrying. Never interrupt a pending update.
-- **The tile is missing.** Check the next library page and read `walkman-stats-boot.log` on internal storage. If the history exceeds 8 MiB, r5 leaves the stock interface active. Back up your log before archiving older entries.
-- **Temporarily disable Statistics.** Copy `WALKMAN-STATS-OFF` from the ZIP to the root of **WALKMAN** and restart the player. Remove the marker and restart to enable Statistics again.
-- **Remove Statistics.** Run the same installer and choose **Uninstall**. The Scrobbler service and listening history stay on the player.
-
-</details>
+You need a Windows PC, an **NW-A55 on stock firmware 1.02**, Scrobbler and a backup of your player. For first-time setup, updating an existing installation, troubleshooting and removal, see the [step-by-step installation guide](INSTALL-STATISTICS.md).
 
 ## Scrobbler
 
@@ -56,11 +40,13 @@ This fork of [unknown321/scrobbler](https://github.com/unknown321/scrobbler) add
 | Log entry | When it is recorded | Effect on Statistics |
 | --- | --- | --- |
 | `L` · Listened | Playback reaches half the track length, rounded down to whole seconds. | Adds one play and the full track duration. |
-| `S` · Skipped | You change tracks after more than two seconds but before the listening threshold. | Excluded from the charts and duration totals. |
+| `S` · Skipped | The track changes or finishes after more than two seconds but before the listening threshold. | Excluded from the charts and duration totals. |
 
 For a four-minute track, two minutes of playback earn one `L`. The chart then adds **four minutes**. The duration total estimates the length of the tracks you played. Actual listening time may differ.
 
-**Does rewinding count twice?** Dragging the progress slider back during the same playback session does not reset the counter. Automatic repeat or a fresh start that reopens the file can earn another `L` after the threshold is reached again. Pause and resume preserve progress.
+**Does rewinding count twice?** Automatic repeat or a fresh start that reopens the file can earn another `L` after the threshold is reached again. After a seek within an already counted track, Scrobbler can confirm a replay when the track reaches its end and the playback time since seeking indicates it started near the beginning. Pause and resume preserve progress.
+
+After recording an `L`, Scrobbler waits for playback events. It resumes counting for the next track, an automatic repeat or an eligible seek.
 
 ### Read the log on Windows
 
@@ -82,12 +68,12 @@ make build
 make release
 ```
 
-The [Statistics source](stock-statistics/) has a separate build. [build_resources.py](stock-statistics/build_resources.py) verifies the stock player executable before patching a copy. [build_package.py](stock-statistics/build_package.py) needs a local 1.02 firmware audit, reference updater files, the ARMv7 [cover helper](stock-statistics/coverindex/), Node.js and NSIS. The repository excludes device backups, media databases and personal playback logs.
+The [Statistics source](stock-statistics/) has a separate build. [build_resources.py](stock-statistics/build_resources.py) verifies the stock player executable before patching a copy. [build_package.py](stock-statistics/build_package.py) needs a local 1.02 firmware audit, reference updater files, ARMv7 binaries for the cover helper and Scrobbler, Node.js and NSIS. Pass the Scrobbler binary with `--scrobbler`.
 
 <details>
 <summary>Upstream Scrobbler compatibility</summary>
 
-These entries describe the upstream logging service. **Statistics r5 supports only the NW-A55 on stock 1.02.**
+These entries describe the upstream logging service. **Native Statistics supports only the NW-A55 on stock 1.02.**
 
 | Device | Stock | Walkman One | Notes |
 | --- | --- | --- | --- |

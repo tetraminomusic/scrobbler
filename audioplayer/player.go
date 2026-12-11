@@ -1,6 +1,7 @@
 package audioplayer
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -77,6 +78,8 @@ type seekReplay struct {
 	ticks     int
 	startedAt int64
 }
+
+const replayToleranceSeconds = 3
 
 // AudioPlayer tracks audio player state by consuming log entries
 type AudioPlayer struct {
@@ -276,7 +279,8 @@ func (p *AudioPlayer) noteSeek() {
 	defer p.lock.Unlock()
 	// A seek marker has no destination. Record a candidate only after a play
 	// was already counted. Any later seek replaces the candidate.
-	p.replay = seekReplay{active: p.State != StateStorageUnmounted && p.CurrentContent.Rating}
+	p.replay = seekReplay{active: p.State != StateStorageUnmounted && p.CurrentContent.Rating &&
+		p.CurrentContent.Duration >= 30 && p.tickDuration == time.Second}
 }
 
 func (p *AudioPlayer) endOfStream(positionUS int64) {
@@ -301,7 +305,7 @@ func (p *AudioPlayer) confirmedReplay(positionUS int64) bool {
 		p.CurrentContent.Duration < 30 || p.tickDuration != time.Second || positionUS <= 0 {
 		return false
 	}
-	const tolerance = 3 * int64(time.Second/time.Microsecond)
+	const tolerance = replayToleranceSeconds * int64(time.Second/time.Microsecond)
 	const conversion = int64(time.Second / time.Microsecond)
 	// The renderer must have reached this track's real end. Nearly a full
 	// track of playback after the last seek confirms a restart near the start.
@@ -394,7 +398,9 @@ Consume:
 			if !ok {
 				break Consume
 			}
-			slog.Debug("player event in", "event", reflect.TypeOf(event), "data", fmt.Sprintf("%+v", event))
+			if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
+				slog.Debug("player event in", "event", reflect.TypeOf(event), "data", fmt.Sprintf("%+v", event))
+			}
 
 			p.consumeEvent(event, report)
 		case <-ticks:
@@ -412,8 +418,18 @@ Consume:
 func (p *AudioPlayer) needsTick() bool {
 	p.lock.Lock()
 	defer p.lock.Unlock()
-	return p.State != StateStorageUnmounted && p.CurrentTrack.ContentURI != "" &&
-		(p.State == StateExecuting || !p.CurrentContent.Attempted)
+	if p.State == StateStorageUnmounted || p.CurrentTrack.ContentURI == "" {
+		return false
+	}
+	content := p.CurrentContent
+	if !content.Attempted {
+		return true
+	}
+	if p.State != StateExecuting {
+		return false
+	}
+	// After the first L, only a new seek candidate needs elapsed ticks.
+	return p.replay.active || (!content.Rating && content.Duration != 0 && content.Artist != "" && content.Track != "")
 }
 
 func (p *AudioPlayer) consumeEvent(event parser.Event, report func(error)) {
@@ -524,10 +540,16 @@ func (p *AudioPlayer) Tick() error {
 			p.replay.startedAt = p.clock.Now().Unix()
 		}
 		p.replay.ticks++
+		if uint(p.replay.ticks) > p.CurrentContent.Duration+2*replayToleranceSeconds {
+			// Even the latest plausible end timestamp is now too far behind.
+			p.replay = seekReplay{}
+		}
 	}
 
 	if !p.CurrentContent.Valid() {
-		slog.Debug("invalid track", "content", fmt.Sprintf("%+v", p.CurrentContent), "uri", p.CurrentTrack.ContentURI)
+		if slog.Default().Enabled(context.Background(), slog.LevelDebug) {
+			slog.Debug("invalid track", "content", fmt.Sprintf("%+v", p.CurrentContent), "uri", p.CurrentTrack.ContentURI)
+		}
 		return nil
 	}
 

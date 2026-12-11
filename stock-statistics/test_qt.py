@@ -147,8 +147,8 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
     qml = (root / "StatsPage.qml").read_text(encoding="utf-8")
     (root / "StatsPage.qml").write_text(
         qml.replace("file:///contents/.scrobbler.log", module + "history.log")
-           .replace("file:///tmp/walkman-stats-v10/index.json", module + "covers.json")
-           .replace("file:///tmp/walkman-stats-v10/request", module + "request"), encoding="utf-8")
+           .replace("file:///tmp/walkman-stats-v11/index.json", module + "covers.json")
+           .replace("file:///tmp/walkman-stats-v11/request", module + "request"), encoding="utf-8")
 
     stubs = {
         "ScreenBase": 'Item { clip: true }',
