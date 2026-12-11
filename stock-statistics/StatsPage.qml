@@ -7,10 +7,12 @@ Rectangle {
     color: "#000000"
     focus: true
     signal backRequested()
+    signal chartReady(var chart)
+    signal pageReady(var page)
 
     property url historySource: "file:///contents/.scrobbler.log"
-    property url coverSource: "file:///tmp/walkman-stats-v5/index.json"
-    property url coverRequest: "file:///tmp/walkman-stats-v5/request"
+    property url coverSource: "file:///tmp/walkman-stats-v10/index.json"
+    property url coverRequest: "file:///tmp/walkman-stats-v10/request"
     property var today: new Date()
     property int year: today.getUTCFullYear()
     property string periodMode: "week"
@@ -19,16 +21,30 @@ Rectangle {
     property string artistFilter: ""
     property string albumFilter: ""
     property bool timeFirst: false
-    property var historyRows: []
-    property var coverIndex: null
+    property bool historyReady: false
+    property bool loading: true
+    property bool chartBusy: false
+    property int revision: 0
+    property int activeChart: -1
+    property int artworkRevision: 0
+    readonly property int pageSize: 24
     property string readState: ""
     property int coverAttempts: 0
-    property bool coverRequested: false
+    property int markerAttempts: 0
+    property bool coverStarted: false
+    readonly property bool canLoadCovers: visible && dateMode === ""
+    property var pictures: ({})
+    property var waitingPictures: ({})
+    property int pictureRevision: 0
+    property int outstandingPictures: 0
     property var selectedRange: Stats.period(periodMode, year, today, firstDate, lastDate)
     readonly property var categories: ["tracks", "artists", "albums"]
     readonly property string category: categories[Math.max(0, pager.currentIndex)]
-    property var summary: Stats.totals(historyRows, selectedRange, artistFilter, albumFilter,
-                                     category, timeFirst, coverIndex)
+    property var summary: ({plays: 0, seconds: 0, count: 0})
+    readonly property var query: ({
+        lo: selectedRange[0], hi: isFinite(selectedRange[1]) ? selectedRange[1] : null,
+        artist: artistFilter, album: albumFilter, category: category, timeFirst: timeFirst
+    })
     property string dateMode: ""
     property int dateEdge: 0
     property var draft: [[2000, 1, 1], [2000, 1, 1]]
@@ -57,55 +73,140 @@ Rectangle {
     Keys.onEscapePressed: goBack()
     Keys.onBackPressed: goBack()
 
-    function loadText(source, limit, done) {
-        var xhr = new XMLHttpRequest();
-        try {
-            xhr.open("GET", source);
-            xhr.onreadystatechange = function() {
-                if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED &&
-                    Number(xhr.getResponseHeader("Content-Length")) > limit) {
-                    xhr.onreadystatechange = null;
-                    xhr.abort();
-                    done("", true);
-                }
-                if (xhr.readyState === XMLHttpRequest.DONE) {
-                    var text = xhr.status === 0 || xhr.status === 200 ? xhr.responseText : "";
-                    done(text.length <= limit ? text : "", text.length > limit);
-                }
-            };
-            xhr.send();
-        } catch (e) { done("", false); }
+    function scheduleChart() {
+        revision++;
+        loading = true;
+        if (historyReady && !chartBusy) queryTimer.restart();
     }
+    onQueryChanged: scheduleChart()
 
     Component.onCompleted: {
-        loadText(historySource, 8 * 1024 * 1024, function(text, tooLarge) {
-            historyRows = Stats.parse(text);
-            readState = tooLarge ? "Журнал больше 8 МиБ" : "";
-        });
-        requestCovers();
+        worker.sendMessage({type: "history", url: historySource.toString()});
     }
 
-    function requestCovers() {
-        loadText(coverRequest, 32, function(text) {
-            coverRequested = text === "ready";
-            coverTimer.start();
-        });
+    WorkerScript {
+        id: worker
+        source: "StatsWorker.js"
+        onMessage: {
+            if (messageObject.type === "history") {
+                view.readState = messageObject.tooLarge ? "Журнал больше 8 МиБ" : "";
+                view.historyReady = true;
+                view.scheduleChart();
+            } else if (messageObject.type === "chart") {
+                view.chartBusy = false;
+                if (messageObject.id !== view.revision) {
+                    queryTimer.restart();
+                    return;
+                }
+                view.activeChart = messageObject.id;
+                view.summary = {plays: messageObject.plays, seconds: messageObject.seconds, count: messageObject.count};
+                view.loading = false;
+                view.chartReady(messageObject);
+            } else if (messageObject.type === "marker") {
+                if (messageObject.ready) {
+                    if (view.canLoadCovers) coverTimer.start();
+                } else if (view.markerAttempts < 2 && view.canLoadCovers) {
+                    markerRetry.start();
+                }
+            } else if (messageObject.type === "covers") {
+                if (messageObject.ready) {
+                    view.artworkRevision++;
+                } else if (view.coverAttempts < 7 && view.canLoadCovers) {
+                    coverTimer.start();
+                }
+            } else if (messageObject.type === "picture") {
+                var ticket = messageObject.ticket;
+                var pending = view.waitingPictures[ticket];
+                if (!pending) return;
+                pending.reading = false;
+                if (messageObject.state || pending.attempt >= 12) {
+                    view.pictures[ticket] = messageObject.state || "none";
+                    delete view.waitingPictures[ticket];
+                    view.outstandingPictures--;
+                    view.pictureRevision++;
+                }
+                if (view.outstandingPictures && view.canLoadCovers) pictureTimer.start();
+            } else if (messageObject.type === "page" && messageObject.id === view.activeChart) {
+                view.pageReady(messageObject);
+            }
+        }
+    }
+
+    Timer {
+        id: queryTimer
+        interval: 35
+        onTriggered: {
+            view.chartBusy = true;
+            worker.sendMessage({type: "chart", id: view.revision, query: view.query});
+        }
     }
 
     Timer {
         id: coverTimer
-        interval: 600
-        repeat: true
+        interval: Math.min(300 * Math.pow(2, view.coverAttempts), 2400)
         onTriggered: {
-            if (++view.coverAttempts >= 25) stop();
-            if (view.coverAttempts === 6 && !view.coverRequested) view.requestCovers();
-            view.loadText(view.coverSource, 4 * 1024 * 1024, function(text) {
-                if (!text) return;
-                try {
-                    view.coverIndex = Stats.readCovers(text);
-                    coverTimer.stop();
-                } catch (e) {}
-            });
+            if (!view.canLoadCovers) return;
+            view.coverAttempts++;
+            worker.sendMessage({type: "covers", url: view.coverSource.toString()});
+        }
+    }
+
+    function startCovers() {
+        if (coverStarted) return;
+        coverStarted = true;
+        wakeCoverService();
+    }
+
+    function wakeCoverService() {
+        markerAttempts++;
+        worker.sendMessage({type: "marker", url: coverRequest.toString()});
+    }
+
+    Timer {
+        id: markerRetry
+        interval: 800
+        onTriggered: if (view.canLoadCovers) view.wakeCoverService()
+    }
+
+    function coverFor(entry) {
+        if (!entry) return "";
+        if (!entry.ticket) return entry.cover;
+        if (pictureRevision === 0) return "";
+        var answer = pictures[entry.ticket];
+        return answer === "jpg" ? entry.ticket + ".jpg" : answer === "none" ? entry.cover : "";
+    }
+
+    function requestPicture(ticket) {
+        if (!ticket || view.outstandingPictures >= 2 || pictures[ticket] || waitingPictures[ticket]) return;
+        waitingPictures[ticket] = {attempt: 0, reading: true};
+        outstandingPictures++;
+        worker.sendMessage({type: "picture", ticket: ticket, start: true});
+    }
+
+    Timer {
+        id: pictureTimer
+        interval: 360
+        onTriggered: {
+            if (!view.canLoadCovers) return;
+            for (var ticket in view.waitingPictures) {
+                var pending = view.waitingPictures[ticket];
+                if (!pending.reading) {
+                    pending.reading = true;
+                    pending.attempt++;
+                    worker.sendMessage({type: "picture", ticket: ticket, start: false});
+                }
+            }
+        }
+    }
+
+    onCanLoadCoversChanged: {
+        if (!canLoadCovers) {
+            pictureTimer.stop();
+            coverTimer.stop();
+            markerRetry.stop();
+        } else {
+            if (outstandingPictures) pictureTimer.start();
+            if (coverStarted && !artworkRevision && coverAttempts < 7) coverTimer.start();
         }
     }
 
@@ -323,10 +424,102 @@ Rectangle {
                 id: tab
                 width: pager.width; height: pager.height
                 property string category: modelData
-                property var items: tab.category === view.category ? view.summary.groups : []
+                property int count: 0
+                property int chartId: -1
+                property int pendingPage: -1
+                property var pages: ({})
+                readonly property int rowHeight: 79
+                readonly property int firstRow: Math.max(0, Math.floor((results.contentY - results.originY) / rowHeight))
+                readonly property int firstBlock: firstRow - firstRow % view.pageSize
+                readonly property int lastBlock: {
+                    var bottom = firstRow + Math.ceil(results.height / rowHeight) + 1;
+                    return bottom - bottom % view.pageSize;
+                }
                 property int edge: 0
+                onFirstBlockChanged: pageTimer.start()
+                onLastBlockChanged: pageTimer.start()
+                onFirstRowChanged: artworkTimer.restart()
+
+                function entryAt(index) {
+                    var start = index - index % view.pageSize;
+                    var block = pages[start];
+                    return block ? block.rows[index - start] : null;
+                }
+
+                function requestPages() {
+                    if (chartId !== view.activeChart || tab.category !== view.category ||
+                        view.loading || view.dateMode || pendingPage !== -1 || count === 0) return;
+                    var starts = [firstBlock, lastBlock, lastBlock + view.pageSize, firstBlock - view.pageSize];
+                    for (var i = 0; i < starts.length; i++) {
+                        var start = starts[i], block = pages[start];
+                        if (start >= 0 && start < count && (!block || block.art !== view.artworkRevision)) {
+                            pendingPage = start;
+                            worker.sendMessage({type: "page", id: chartId, start: start});
+                            return;
+                        }
+                    }
+                }
+
+                Timer { id: pageTimer; interval: 16; onTriggered: tab.requestPages() }
+                Timer {
+                    id: artworkTimer
+                    interval: 180
+                    onTriggered: {
+                        if (!view.canLoadCovers || view.loading || view.activeChart !== tab.chartId ||
+                            view.category !== tab.category || results.moving || pager.moving || !tab.count) return;
+                        if (!view.artworkRevision) {
+                            view.startCovers();
+                            return;
+                        }
+                        var offset = Math.max(0, results.contentY - results.originY);
+                        var last = Math.min(tab.count - 1, Math.ceil((offset + results.height) / tab.rowHeight) - 1);
+                        for (var i = tab.firstRow; i <= last && view.outstandingPictures < 2; i++) {
+                            var entry = tab.entryAt(i);
+                            if (entry) view.requestPicture(entry.ticket);
+                        }
+                    }
+                }
+                Connections {
+                    target: view
+                    onChartReady: {
+                        if (chart.category !== tab.category) return;
+                        tab.chartId = chart.id;
+                        tab.pendingPage = -1;
+                        tab.pages = {0: {rows: chart.rows, art: view.artworkRevision}};
+                        tab.count = chart.count;
+                        results.positionViewAtBeginning();
+                        pageTimer.start();
+                        artworkTimer.restart();
+                    }
+                    onPageReady: {
+                        if (page.id !== tab.chartId) return;
+                        // Keep nearby pages and only repaint the delegates whose data changed.
+                        var next = {};
+                        var min = tab.firstBlock - view.pageSize;
+                        var max = tab.lastBlock + view.pageSize;
+                        for (var start in tab.pages) {
+                            if (Number(start) >= min && Number(start) <= max)
+                                next[start] = tab.pages[start];
+                        }
+                        if (page.start >= min && page.start <= max)
+                            next[page.start] = {rows: page.rows, art: view.artworkRevision};
+                        tab.pages = next;
+                        tab.pendingPage = -1;
+                        pageTimer.start();
+                        artworkTimer.restart();
+                    }
+                    onArtworkRevisionChanged: pageTimer.start()
+                    onDateModeChanged: if (!view.dateMode) pageTimer.start()
+                    onCanLoadCoversChanged: if (view.canLoadCovers) artworkTimer.restart()
+                    onOutstandingPicturesChanged: if (view.outstandingPictures < 2) artworkTimer.restart()
+                }
+                Connections {
+                    target: pager
+                    onMovementEnded: artworkTimer.restart()
+                }
+
                 function flash(direction) {
-                    if (!items.length || pager.moving) return;
+                    if (!tab.count || pager.moving) return;
                     edge = direction;
                     fadeDelay.restart();
                 }
@@ -336,10 +529,11 @@ Rectangle {
                     objectName: "walkmanStatsResults"
                     anchors.fill: parent
                     clip: true
-                    model: tab.items
+                    model: tab.count
                     flickableDirection: Flickable.VerticalFlick
                     boundsBehavior: Flickable.StopAtBounds
-                    cacheBuffer: 0
+                    cacheBuffer: tab.rowHeight
+                    onMovementEnded: artworkTimer.restart()
                     onAtYBeginningChanged: if (movingVertically && atYBeginning) tab.flash(-1)
                     onAtYEndChanged: if (movingVertically && atYEnd) tab.flash(1)
 
@@ -359,15 +553,17 @@ Rectangle {
                             if (dy < 0 && results.atYEnd) tab.flash(1);
                         }
                         onClicked: {
-                            if (moved || tab.category === "tracks") return;
+                            if (moved || view.loading || tab.category === "tracks") return;
                             var row = results.indexAt(mouse.x, mouse.y + results.contentY);
-                            if (row >= 0 && row < tab.items.length) view.openGroup(tab.items[row], tab.category);
+                            var entry = row >= 0 ? tab.entryAt(row) : null;
+                            if (entry) view.openGroup(entry, tab.category);
                         }
                     }
 
                     delegate: Item {
-                        width: results.width; height: 79
-                        property var entry: modelData
+                        width: results.width; height: tab.rowHeight
+                        property var entry: tab.entryAt(index)
+                        visible: entry !== null
                         Text {
                             x: 10; width: 32
                             anchors.verticalCenter: parent.verticalCenter
@@ -381,18 +577,18 @@ Rectangle {
                             color: "#171717"
                             Text {
                                 anchors.centerIn: parent
-                                visible: artwork.status !== Image.Ready
+                                visible: coverImage.status !== Image.Ready
                                 text: "♪"
                                 color: "#7f7f7f"; font.pixelSize: 23
                             }
                             Image {
-                                id: artwork
+                                id: coverImage
                                 anchors.fill: parent
                                 fillMode: Image.PreserveAspectFit
                                 asynchronous: true
                                 sourceSize { width: 53; height: 53 }
                                 objectName: "walkmanStatsArtwork"
-                                source: entry.cover
+                                source: view.coverFor(entry)
                             }
                         }
                         Column {
@@ -405,14 +601,14 @@ Rectangle {
                             Text {
                                 objectName: "walkmanStatsRankTitle"
                                 width: parent.width
-                                text: entry.title; textFormat: Text.PlainText
+                                text: entry ? entry.title : ""; textFormat: Text.PlainText
                                 color: "#f0f0f0"; elide: Text.ElideRight
                                 font { pixelSize: 23; weight: Font.Light }
                             }
                             Text {
                                 visible: text !== ""
                                 width: parent.width
-                                text: entry.detail; textFormat: Text.PlainText
+                                text: entry ? entry.detail : ""; textFormat: Text.PlainText
                                 color: "#a5a5a5"; elide: Text.ElideRight
                                 font { pixelSize: 17; weight: Font.Light }
                             }
@@ -424,13 +620,13 @@ Rectangle {
                             spacing: 4
                             Text {
                                 width: parent.width; horizontalAlignment: Text.AlignRight
-                                text: view.timeFirst ? Stats.durationLabel(entry.seconds) : entry.plays + " просл."
+                                text: !entry ? "" : view.timeFirst ? Stats.durationLabel(entry.seconds) : entry.plays + " просл."
                                 color: "#e5e5e5"; font.pixelSize: 18
                                 fontSizeMode: Text.HorizontalFit; minimumPixelSize: 14
                             }
                             Text {
                                 width: parent.width; horizontalAlignment: Text.AlignRight
-                                text: view.timeFirst ? entry.plays + " просл." : Stats.durationLabel(entry.seconds)
+                                text: !entry ? "" : view.timeFirst ? entry.plays + " просл." : Stats.durationLabel(entry.seconds)
                                 color: "#a5a5a5"; font.pixelSize: 16
                                 fontSizeMode: Text.HorizontalFit; minimumPixelSize: 13
                             }
@@ -465,8 +661,8 @@ Rectangle {
                 }
                 Text {
                     anchors { left: parent.left; right: parent.right; top: parent.top; margins: 22 }
-                    visible: tab.category === view.category && tab.items.length === 0
-                    text: view.readState || "За этот период записей нет"
+                    visible: tab.category === view.category && tab.count === 0
+                    text: view.loading ? "Загрузка…" : view.readState || "За этот период записей нет"
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     color: "#a5a5a5"; font.pixelSize: 20

@@ -15,8 +15,9 @@ from build_resources import build
 
 SOURCE = Path(__file__).resolve().parent
 BOOTSTRAP_HASH = "29b4a931c1e8c012e7c3e7e18920cb3e4a5e187c61d1616d4b58e59d4fe2529e"
-NAME = "NW-A55-Stock-Statistics-Summary-r5"
-DATA_FILES = ("StatsPage.qml", "StatsButton.qml", "StatsGlyph.qml", "StatsTile.qml", "StatsWheel.qml", "Stats.js")
+NAME = "NW-A55-Stock-Statistics-Summary-r10"
+DATA_FILES = ("StatsPage.qml", "StatsButton.qml", "StatsGlyph.qml", "StatsTile.qml",
+              "StatsWheel.qml", "Stats.js", "StatsWorker.js")
 
 
 def sha256(data):
@@ -28,7 +29,7 @@ def tarball(destination, files):
         with tarfile.open(fileobj=compressed, mode="w") as archive:
             for name, data in files.items():
                 member = tarfile.TarInfo(name)
-                member.mode = 0o755 if name.endswith(".sh") or name == "coverindex" else 0o644
+                member.mode = 0o755 if name.endswith(".sh") or name in {"coverindex", "scrobbler"} else 0o644
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
 
@@ -39,6 +40,7 @@ def main():
     parser.add_argument("coverindex", type=Path, help="Linux ARMv7 cover index executable")
     parser.add_argument("makensis", type=Path)
     parser.add_argument("output", type=Path, help="Empty local staging directory")
+    parser.add_argument("--scrobbler", type=Path, required=True, help="Updated Linux ARM Scrobbler binary")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -51,6 +53,9 @@ def main():
     cover = args.coverindex.read_bytes()
     if cover[:6] != b"\x7fELF\x01\x01" or struct.unpack_from("<H", cover, 18)[0] != 40:
         raise ValueError("Cover index executable is not 32-bit ARM ELF")
+    scrobbler = args.scrobbler.read_bytes()
+    if scrobbler[:6] != b"\x7fELF\x01\x01" or struct.unpack_from("<H", scrobbler, 18)[0] != 40:
+        raise ValueError("Scrobbler executable is not 32-bit ARM ELF")
     bootstrap = reference / "stock-stats.UPG"
     if sha256(bootstrap.read_bytes()) != BOOTSTRAP_HASH:
         raise ValueError("Existing updater bootstrap failed its checksum")
@@ -62,18 +67,20 @@ def main():
     )
     for template in ("run.sh", "init.walkman-stats.sh"):
         text = (SOURCE / template).read_text(encoding="utf-8").replace("@VERIFY_PAYLOAD@", verify)
+        text = text.replace("@SCROBBLER_HASH@", sha256(scrobbler))
         for name, (offset, _, _) in chunks.items():
             text = text.replace("@" + name.upper() + "_OFFSET@", str(offset))
         if any(placeholder in text for placeholder in ("@VERIFY_PAYLOAD@", "@CONTENTS_OFFSET@", "@LIBRARY_OFFSET@")):
             raise ValueError(f"Unresolved template placeholder: {template}")
         files[template] = text.encode("utf-8")
+    files["scrobbler"] = scrobbler
     for name, (_, chunk, _) in chunks.items():
         files[name + ".block"] = chunk
-    files["product_info"] = b"NW-A55 stock 1.02 Statistics Summary revision 5\n"
+    files["product_info"] = b"NW-A55 stock 1.02 Statistics Summary revision 10\n"
     tarball(out / "userdata.tar.gz", files)
     tarball(out / "userdata.uninstaller.tar.gz", {
         "run.sh": (SOURCE / "uninstall.sh").read_text(encoding="utf-8").encode("utf-8"),
-        "product_info": b"NW-A55 Statistics Summary revision 5 removal\n",
+        "product_info": b"NW-A55 Statistics Summary revision 10 removal\n",
     })
 
     windows = out / "windows"

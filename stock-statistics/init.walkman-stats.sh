@@ -1,6 +1,6 @@
 #!/bin/sh
 BB=/xbin/busybox
-payload=/system/vendor/unknown321/walkman-stats-v5
+payload=/system/vendor/unknown321/walkman-stats-v10
 stock=/system/vendor/sony/bin/HgrmMediaPlayerApp
 sha_matches() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 1
@@ -38,6 +38,6 @@ if ! "$BB" mount -o bind "$payload/HgrmMediaPlayerApp" "$stock"; then
     exit 0
 fi
 
-report 'Library statistics enabled automatically (Summary r5).'
-GOMEMLIMIT=24MiB GOMAXPROCS=1 "$payload/coverindex" /db/MTPDB.dat "$history" /tmp/walkman-stats-v5 </dev/null >/dev/null 2>&1 &
+report 'Library statistics enabled automatically (Summary r10).'
+GOMEMLIMIT=24MiB GOMAXPROCS=1 "$payload/coverindex" /db/MTPDB.dat "$history" /tmp/walkman-stats-v10 </dev/null >/dev/null 2>&1 &
 exit 0

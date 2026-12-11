@@ -3,12 +3,13 @@ package main
 import (
 	"bytes"
 	"database/sql"
-	"encoding/base64"
-	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -47,29 +48,55 @@ func TestLibraryCovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := true
+	opens := 0
 	open := func(name string) (*os.File, error) {
+		opens++
 		if name == "/data/mnt/internal/MUSIC/file.mp3" || card && name == "/contents_ext/MUSIC/file.flac" {
 			return os.Open(media)
 		}
 		return nil, os.ErrNotExist
 	}
-	output := filepath.Join(dir, "index.json")
+	var prior pictures
+	var firstInternal os.FileInfo
 	for _, card = range []bool{true, false, true} {
-		if err := generate(path, history, output, open); err != nil {
+		opens = 0
+		result, session, err := prepareIndex(path, history, dir)
+		if err != nil {
 			t.Fatal(err)
 		}
-		var result index
-		b, err := os.ReadFile(output)
-		if err != nil || json.Unmarshal(b, &result) != nil || len(result.Tracks) != 2 {
-			t.Fatal(err, string(b))
+		if len(result.Tracks) != 2 || opens != 0 {
+			t.Fatal("indexing must not open audio files", result, opens)
 		}
 		for _, track := range result.Tracks {
-			if track.ID == 3 || (track.Picture > 0) != (track.ID == 1 || card) {
+			if track.ID == 3 || track.Picture == 0 {
 				t.Fatal(track)
 			}
-		}
-		for _, picture := range result.Pictures {
-			raw, err := base64.StdEncoding.DecodeString(picture)
+			base := filepath.Join(session.dir, fmt.Sprint(track.Picture))
+			if _, err := os.Stat(base + ".jpg"); !os.IsNotExist(err) {
+				t.Fatal("image exists before demand", err)
+			}
+			if err := session.fetch(track.Picture, prior, open); err != nil {
+				t.Fatal(err)
+			}
+			previousOpens := opens
+			if err := session.fetch(track.Picture, prior, open); err != nil || opens != previousOpens {
+				t.Fatal("a repeated request opened a file", err)
+			}
+			status, err := os.ReadFile(base + ".state")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if track.ID == 2 && !card {
+				if string(status) != "none" {
+					t.Fatal("missing card should complete with a fallback")
+				}
+				continue
+			}
+			if string(status) != "jpg" {
+				t.Fatal("thumbnail missing", string(status))
+			}
+			path := base + ".jpg"
+			raw, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +104,18 @@ func TestLibraryCovers(t *testing.T) {
 			if err != nil || im.Bounds().Dx() != 64 || im.Bounds().Dy() != 64 {
 				t.Fatal("bad thumbnail", err)
 			}
+			if track.ID == 1 {
+				stat, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if firstInternal != nil && !os.SameFile(stat, firstInternal) {
+					t.Fatal("unchanged thumbnail should be linked from the previous generation")
+				}
+				firstInternal = stat
+			}
 		}
+		prior = session.files
 	}
 	for _, s := range []source{
 		{File: "/data/mnt/internal/../../etc/passwd"},
@@ -85,8 +123,15 @@ func TestLibraryCovers(t *testing.T) {
 		{File: "/contents_ext/MUSIC/file.flac", Size: maxBytes + 1},
 		{File: "/contents_ext/MUSIC/file.flac", Offset: 17, Size: 4},
 	} {
-		if _, err := thumbnail(s, open); err == nil {
-			t.Fatal("unsafe or truncated image accepted", s)
+		if f, _, size, err := openImage(s, open); err == nil {
+			_, err = thumbnail(io.NewSectionReader(f, s.Offset, size))
+			f.Close()
+			if err == nil {
+				t.Fatal("unsafe or truncated image accepted", s)
+			}
 		}
+	}
+	if _, err := thumbnail(io.NewSectionReader(strings.NewReader("broken"), 0, 6)); err == nil {
+		t.Fatal("corrupt image accepted")
 	}
 }

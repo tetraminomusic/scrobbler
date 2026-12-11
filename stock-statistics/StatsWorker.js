@@ -1,0 +1,258 @@
+function parse(text) {
+    var times = [], durations = [], trackIds = [], songs = [], artists = Object.create(null);
+    var albumCount = 0, artistCount = 0;
+    var ordered = true, previousTime = 0;
+    for (var start = 0; start < text.length; start = end + 1) {
+        var end = text.indexOf("\n", start);
+        if (end < 0) end = text.length;
+        if (start === end || text.charAt(start) === "#") continue;
+        var f = text.slice(start, end).split("\t"), duration = Number(f[4]), time = Number(f[6]);
+        if (f.length < 7 || f[5] !== "L" || !f[2] || !isFinite(duration) ||
+            duration <= 0 || duration > 2147483647 || !isFinite(time) || time <= 0 || time > 253402300799) continue;
+        var artistName = f[0] || "Неизвестный артист", albumName = f[1] || "Без альбома";
+        var artist = artists[artistName];
+        if (!artist) artist = artists[artistName] = { id: artistCount++, albums: Object.create(null) };
+        var album = artist.albums[albumName];
+        if (!album) album = artist.albums[albumName] = { id: albumCount++, tracks: Object.create(null) };
+        var song = album.tracks[f[2]];
+        if (!song) {
+            song = album.tracks[f[2]] = {
+                id: songs.length, artistId: artist.id, albumId: album.id,
+                artist: artistName, album: albumName, title: f[2],
+                key: coverKey(artistName, albumName, f[2])
+            };
+            songs.push(song);
+        }
+        if (time < previousTime) ordered = false;
+        previousTime = time;
+        times.push(time);
+        durations.push(duration);
+        trackIds.push(song.id);
+    }
+    return {times: times, durations: durations, trackIds: trackIds, songs: songs, ordered: ordered};
+}
+
+function coverKey(artist, album, track) {
+    return JSON.stringify([artist, album, track]);
+}
+
+function readCovers(text, url) {
+    var data = JSON.parse(text), index = Object.create(null);
+    if (!/^covers-[0-9]+$/.test(data.directory)) throw new Error("Invalid artwork directory");
+    var directory = url.slice(0, url.lastIndexOf("/") + 1) + data.directory + "/";
+    for (var i = 0; i < data.tracks.length; i++) {
+        var match = data.tracks[i], tags = match.tags;
+        if (tags.length !== 3 || !(match.id > 0 && match.id <= 4294967295)) continue;
+        var picture = match.picture;
+        var artwork = {
+            src: "image://coverart/" + match.id + "?53?0",
+            ticket: picture > 0 && picture <= 384 && Math.floor(picture) === picture ? directory + picture : ""
+        };
+        index[coverKey(tags[0] === "Unknown Artist" ? "Неизвестный артист" : tags[0], tags[1], tags[2])] = artwork;
+        if (tags[0] === "Unknown Artist") index[coverKey(tags[0], tags[1], tags[2])] = artwork;
+    }
+    return index;
+}
+
+function lowerBound(times, target) {
+    var lo = 0, hi = times.length;
+    while (lo < hi) {
+        var mid = lo + Math.floor((hi - lo) / 2);
+        if (times[mid] < target) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+function totals(history, range, artist, album, mode) {
+    var byId = [], groups = [], included = [], plays = 0, seconds = 0;
+    var byArtist = mode === "artists", byAlbum = mode === "albums";
+    // Keep file order when the player's clock has been changed.
+    var first = history.ordered ? lowerBound(history.times, range[0]) : 0;
+    var last = history.ordered ? lowerBound(history.times, range[1]) : history.times.length;
+    for (var i = first; i < last; i++) {
+        var time = history.times[i];
+        if (!history.ordered && (time < range[0] || time >= range[1])) continue;
+        var song = history.songs[history.trackIds[i]];
+        if ((artist && artist !== song.artist) || (album && album !== song.album)) continue;
+        var id = byArtist ? song.artistId : byAlbum ? song.albumId : song.id;
+        var group = byId[id];
+        if (!group) {
+            group = byId[id] = {
+                title: byArtist ? song.artist : byAlbum ? song.album : song.title,
+                detail: byArtist ? "" : byAlbum ? song.artist : song.artist + " — " + song.album,
+                artist: song.artist, album: song.album, plays: 0, seconds: 0, songs: []
+            };
+            groups.push(group);
+        }
+        if (!included[song.id]) {
+            included[song.id] = true;
+            group.songs.push(song);
+        }
+        group.plays++;
+        group.seconds += history.durations[i];
+        plays++;
+        seconds += history.durations[i];
+    }
+    return { groups: groups, plays: plays, seconds: seconds };
+}
+
+function ranked(groups, timeFirst) {
+    return groups.slice().sort(function(a, b) {
+        var primary = timeFirst ? b.seconds - a.seconds : b.plays - a.plays;
+        var secondary = timeFirst ? b.plays - a.plays : b.seconds - a.seconds;
+        return primary || secondary || a.title.localeCompare(b.title) || a.detail.localeCompare(b.detail);
+    });
+}
+
+function artwork(group, covers) {
+    if (!covers) return null;
+    for (var i = 0; i < group.songs.length; i++) {
+        var source = covers[group.songs[i].key];
+        if (source) return source;
+    }
+    return null;
+}
+
+var history = null;
+var covers = null;
+var currentChart = null;
+var recentCharts = [];
+var order = [];
+var chartId = -1;
+var pageSize = 24;
+var xhrs = [];
+
+function read(url, limit, done) {
+    var xhr = new XMLHttpRequest();
+    var finished = false;
+    xhrs.push(xhr);
+    function complete(text, tooLarge) {
+        if (finished) return;
+        finished = true;
+        xhr.onreadystatechange = null;
+        xhrs.splice(xhrs.indexOf(xhr), 1);
+        done(text, tooLarge);
+    }
+    try {
+        xhr.open("GET", url);
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED &&
+                Number(xhr.getResponseHeader("Content-Length")) > limit) {
+                complete("", true);
+                xhr.abort();
+            } else if (xhr.readyState === XMLHttpRequest.DONE) {
+                var text = xhr.status === 0 || xhr.status === 200 ? xhr.responseText : "";
+                complete(text.length <= limit ? text : "", text.length > limit);
+            }
+        };
+        xhr.send();
+    } catch (e) {
+        complete("", false);
+    }
+}
+
+function page(start) {
+    return order.slice(start, start + pageSize).map(function(group) {
+        var art = artwork(group, covers);
+        return {
+            title: group.title, detail: group.detail, artist: group.artist,
+            album: group.album, plays: group.plays, seconds: group.seconds,
+            cover: art ? art.src : "", ticket: art ? art.ticket : ""
+        };
+    });
+}
+
+function chartFor(query) {
+    var key = JSON.stringify([query.lo, query.hi, query.artist, query.album, query.category]);
+    if (currentChart && currentChart.key === key) return currentChart;
+    for (var i = 0; i < recentCharts.length; i++) {
+        if (recentCharts[i].key === key) {
+            var cached = recentCharts.splice(i, 1)[0];
+            recentCharts.unshift(cached);
+            return cached;
+        }
+    }
+    var result = totals(history, [query.lo, query.hi === null ? Infinity : query.hi],
+                        query.artist, query.album, query.category);
+    var cost = 0;
+    for (var g = 0; g < result.groups.length; g++) cost += 3 + result.groups[g].songs.length;
+    var chart = {key: key, result: result, rankings: [null, null], cost: cost};
+    if (cost <= 6000) {
+        recentCharts.unshift(chart);
+        var budget = 6000;
+        for (var j = 0; j < recentCharts.length; j++) {
+            budget -= recentCharts[j].cost;
+            if (j === 3 || budget < 0) {
+                recentCharts.length = j;
+                break;
+            }
+        }
+    }
+    return chart;
+}
+
+WorkerScript.onMessage = function(message) {
+    switch (message.type) {
+    case "history":
+        read(message.url, 8 * 1024 * 1024, function(text, tooLarge) {
+            history = parse(text);
+            WorkerScript.sendMessage({type: "history", tooLarge: tooLarge});
+        });
+        break;
+    case "marker":
+        read(message.url, 32, function(text) {
+            WorkerScript.sendMessage({type: "marker", ready: text === "ready"});
+        });
+        break;
+    case "covers":
+        read(message.url, 4 * 1024 * 1024, function(text) {
+            var ready = false;
+            if (text) {
+                try {
+                    covers = readCovers(text, message.url);
+                    ready = true;
+                } catch (e) {}
+            }
+            WorkerScript.sendMessage({type: "covers", ready: ready});
+        });
+        break;
+    case "picture":
+        var ticket = message.ticket;
+        read(ticket + ".state", 8, function(text) {
+            function respond(state) {
+                WorkerScript.sendMessage({type: "picture", ticket: ticket, state: state});
+            }
+            if (text === "jpg" || text === "none") {
+                respond(text);
+            } else if (message.start) {
+                var separator = ticket.lastIndexOf("/") + 1;
+                var trigger = ticket.slice(0, separator) + "requests/" + ticket.slice(separator);
+                // The native helper wakes when this zero-length file is closed.
+                read(trigger, 8, function() { respond(""); });
+            } else {
+                respond("");
+            }
+        });
+        break;
+    case "chart":
+        var q = message.query;
+        currentChart = chartFor(q);
+        var groups = currentChart.result, sortIndex = q.timeFirst ? 1 : 0;
+        if (!currentChart.rankings[sortIndex])
+            currentChart.rankings[sortIndex] = ranked(groups.groups, q.timeFirst);
+        order = currentChart.rankings[sortIndex];
+        chartId = message.id;
+        WorkerScript.sendMessage({
+            type: "chart", id: chartId, category: q.category, count: order.length,
+            plays: groups.plays, seconds: groups.seconds, rows: page(0)
+        });
+        break;
+    case "page":
+        if (message.id !== chartId) break;
+        WorkerScript.sendMessage({
+            type: "page", id: chartId, start: message.start, rows: page(message.start)
+        });
+        break;
+    }
+};

@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-install-") as directory
     system = root / "system"
     vendor = system / "vendor/unknown321"
     app = system / "vendor/sony/bin/HgrmMediaPlayerApp"
-    patched = vendor / "walkman-stats-v5"
+    patched = vendor / "walkman-stats-v10"
     disabled = storage / "WALKMAN-STATS-OFF"
     bind_log = root / "bind.log"
     for path in (tools, ramdisk, storage, vendor / "bin", app.parent):
@@ -57,7 +57,7 @@ esac
     hook = "    exec /bin/sh /init.walkman-stats.sh\n"
     init = ramdisk / "init.rc"
     init.write_text(original_init.replace("    class_start hagoromo\n", hook + "    class_start hagoromo\n"))
-    prior = vendor / "walkman-stats-v4"
+    prior = vendor / "walkman-stats-v9"
     prior.mkdir()
     (prior / "StatsPage.qml").write_text("prior summary")
     boot = ramdisk / "init.walkman-stats.sh"
@@ -84,7 +84,7 @@ esac
             "/xbin/busybox": str(busybox),
             "/contents": str(storage),
             "/opt2/stock/conf_bk": str(root / "unsupported-conf"),
-            "/tmp/walkman-stats-v5": str(root / "covers"),
+            "/tmp/walkman-stats-v10": str(root / "covers"),
             "/db/MTPDB.dat": str(root / "unused.db"),
         }
         for before, after in substitutions.items():
@@ -95,10 +95,16 @@ esac
         assert (result.returncode == 0) == success, result.stdout + result.stderr
 
     original_chunk = (payload / "library.block").read_bytes()
+    updated_scrobbler = (payload / "scrobbler").read_bytes()
+    (payload / "scrobbler").write_bytes(b"bad executable")
+    run(payload / "run.sh", success=False)
+    assert scrobbler.read_bytes() == b"existing scrobbler" and not patched.exists()
+    (payload / "scrobbler").write_bytes(updated_scrobbler)
     (payload / "library.block").write_bytes(b"bad patch")
     run(payload / "run.sh", success=False)
     assert init.read_bytes() == initial_upgrade_init and not patched.exists()
     assert boot.read_text() == "original helper"
+    assert scrobbler.read_bytes() == b"existing scrobbler"
     (payload / "library.block").write_bytes(original_chunk)
     run(payload / "run.sh", success=False, model="0x25000003")
     run(payload / "run.sh")
@@ -106,6 +112,7 @@ esac
     assert boot.read_text() == (payload / boot.name).read_text()
     assert (patched / app.name).read_bytes() == expected
     assert app.read_bytes() == stock
+    assert scrobbler.read_bytes() == updated_scrobbler
     assert (prior / "StatsPage.qml").read_text() == "prior summary"
     run(payload / "run.sh")
     # Do not execute the ARM helper during a simulated boot.
@@ -132,5 +139,5 @@ esac
     assert init.read_text() == original_init
     assert app.read_bytes() == stock
     assert history.read_bytes() == b"existing scrobbler history"
-    assert scrobbler.read_bytes() == b"existing scrobbler"
-    print("Updater: migration, resource diffs, wrong model, corrupt payload, automatic boot, opt-out and uninstall passed")
+    assert scrobbler.read_bytes() == updated_scrobbler
+    print("Updater: migration, atomic Scrobbler update, resource diffs, corrupt payload, automatic boot, opt-out and uninstall passed")

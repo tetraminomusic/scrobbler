@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +19,7 @@ var PlayerStateMarker = "componentOnStateChange: "
 var PreparedTrackMarker = "] Preparing next track."
 
 var EndOfStreamMarker = "] EOS received. nFilledLen ="
+var SeekMarker = "|PlayController_SeekTime] Exit"
 
 var StorageUnmountingMarker = "storage[Internal], status[Unmounting]"
 var StorageMountedMarker = "storage[Internal], status[Mounted]"
@@ -30,6 +32,7 @@ var Markers = map[string]func(string) string{
 	PlayerStateMarker:       GetPlayerState,
 	PreparedTrackMarker:     PreparedTrack,
 	EndOfStreamMarker:       EndOfStream,
+	SeekMarker:              Seek,
 	StorageUnmountingMarker: StorageUnmounting,
 	StorageMountedMarker:    StorageMounted,
 	TrackDestroyedMarker:    TrackDestroyed,
@@ -42,6 +45,29 @@ func EndOfStream(s string) string {
 	}
 
 	return ""
+}
+
+func Seek(s string) string {
+	if strings.Contains(s, SeekMarker) {
+		return "1"
+	}
+	return ""
+}
+
+func endPosition(value string) int64 {
+	_, tail, ok := strings.Cut(value, "nTimeStamp = [")
+	if !ok {
+		return 0
+	}
+	number, _, ok := strings.Cut(tail, "]")
+	if !ok {
+		return 0
+	}
+	position, err := strconv.ParseInt(number, 10, 64)
+	if err != nil || position <= 0 {
+		return 0
+	}
+	return position
 }
 
 func PreparedTrack(s string) string {
@@ -132,9 +158,15 @@ type EventContentURI struct {
 
 func (e EventContentURI) String() {}
 
-type EventEndOfStream struct{}
+type EventEndOfStream struct {
+	PositionUS int64
+}
 
 func (e EventEndOfStream) String() {}
+
+type EventSeek struct{}
+
+func (EventSeek) String() {}
 
 type EventPlayerStateChange struct {
 	Before string
@@ -203,8 +235,10 @@ func (l *LogParser) Parse(s string) error {
 		}
 	case EndOfStreamMarker:
 		if !l.streams.ignoreEndOfStream(header) {
-			event = EventEndOfStream{}
+			event = EventEndOfStream{PositionUS: endPosition(s[firstMarker:])}
 		}
+	case SeekMarker:
+		event = EventSeek{}
 	case PlayerStateMarker:
 		from, to, separated := strings.Cut(value, "->")
 		before, fromOK := playerStateName(from)

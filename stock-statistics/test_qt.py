@@ -1,12 +1,12 @@
 """Exercise the two patched library resources and the statistics page in desktop Qt."""
 
 from datetime import datetime, timezone
-import base64
 import json
 from pathlib import Path
 import shutil
 import sys
 import tempfile
+from time import perf_counter
 
 from PyQt5.QtCore import (
     QAbstractListModel, QCoreApplication, QDateTime, QEvent, QModelIndex,
@@ -88,6 +88,13 @@ def visible_item(parent, name):
     return next((item for item in parent.findChildren(QQuickItem, name) if item.isVisible()), None)
 
 
+def wait_until(predicate, message, timeout=5000):
+    deadline = perf_counter() + timeout / 1000
+    while not predicate():
+        assert perf_counter() < deadline, message
+        QTest.qWait(20)
+
+
 def scene_items(item):
     yield item
     for child in item.childItems():
@@ -127,18 +134,21 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
     (root / "history.log").write_text("".join(sample_row(*row) for row in rows), encoding="utf-8")
     image = QImage(64, 64, QImage.Format_RGB32)
     image.fill(0x456789)
-    assert image.save(str(root / "test.jpg"))
+    (root / "covers-123").mkdir()
+    (root / "covers-123/requests").mkdir()
+    (root / "covers-123/requests/1").touch()
+    assert image.save(str(root / "covers-123/1.jpg"))
     (root / "request").write_text("ready")
-    (root / "covers.json").write_text(json.dumps({
+    cover_data = json.dumps({
         "tracks": [{"tags": rows[0][:3], "id": 123, "picture": 1},
                    {"tags": rows[-1][:3], "id": 124, "picture": 0}],
-        "pictures": [base64.b64encode((root / "test.jpg").read_bytes()).decode("ascii")]
-    }), encoding="utf-8")
+        "directory": "covers-123",
+    })
     qml = (root / "StatsPage.qml").read_text(encoding="utf-8")
     (root / "StatsPage.qml").write_text(
         qml.replace("file:///contents/.scrobbler.log", module + "history.log")
-           .replace("file:///tmp/walkman-stats-v5/index.json", module + "covers.json")
-           .replace("file:///tmp/walkman-stats-v5/request", module + "request"), encoding="utf-8")
+           .replace("file:///tmp/walkman-stats-v10/index.json", module + "covers.json")
+           .replace("file:///tmp/walkman-stats-v10/request", module + "request"), encoding="utf-8")
 
     stubs = {
         "ScreenBase": 'Item { clip: true }',
@@ -250,14 +260,21 @@ Rectangle {
     assert page.mapToScene(QPointF()).y() == 28
     assert visible_item(screen, "systemChrome") is not None
     assert page.setProperty("today", QDateTime.fromString("2026-12-11T12:00:00Z", Qt.ISODate))
-    QTest.qWait(950)
+    wait_until(lambda: not page.property("loading"), "Statistics worker did not load the history")
+    top_row = next(x for x in scene_items(page) if x.objectName() == "walkmanStatsRankTitle"
+                   and x.property("text") == "Enjoy the Silence")
+    (root / "covers.json").write_text(cover_data, encoding="utf-8")
+    wait_until(lambda: page.property("outstandingPictures") == 1, "Visible cover was not requested")
+    (root / "covers-123/1.state").write_text("jpg")
+    wait_until(lambda: page.property("outstandingPictures") == 0, "Cover request did not settle")
+    QTest.qWait(200)
     summary = lambda: page.property("summary").toVariant()
     assert summary()["plays"] == 3 and summary()["seconds"] == 764, summary()
     assert page.height() == 700, "Statistics should extend over the mini-player to the navigation bar"
-    assert summary()["groups"][0]["cover"].startswith("data:image/jpeg;base64,")
+    assert top_row in tuple(scene_items(page)), "Loading artwork recreated the visible list"
     assert "124?53?0" in provider.ids, provider.ids
     assert any(item.objectName() == "walkmanStatsArtwork" and item.property("status") == 1
-               and item.property("source").toString().startswith("data:") for item in scene_items(page))
+               and item.property("source").toString().endswith("/covers-123/1.jpg") for item in scene_items(page))
     capture = view.contentItem().grabToImage()
     QTest.qWait(200)
     assert capture.image().pixelColor(24, 672).red() < 190
@@ -285,7 +302,8 @@ Rectangle {
     pager = visible_item(screen, "walkmanStatsCategoryPager")
     drag(view, (411, 482), (73, 479))
     assert pager.property("currentIndex") == 1, "Horizontal swipe did not select artists"
-    assert summary()["groups"][0]["title"] == "Depeche Mode"
+    assert any(item.objectName() == "walkmanStatsRankTitle" and item.property("text") == "Depeche Mode"
+               for item in scene_items(page))
     click(view, 152, 482)
     QTest.qWait(200)
     assert page.property("artistFilter") == "Depeche Mode"
@@ -333,9 +351,9 @@ Rectangle {
     assert page.setProperty("today", QDateTime.fromString("2026-12-11T12:00:00Z", Qt.ISODate))
     click(view, 236, 344)
     QTest.qWait(900)
-    assert len(summary()["groups"]) == 35 and page.property("category") == "artists"
+    assert summary()["count"] == 35 and page.property("category") == "artists"
     results = next(x for x in scene_items(page) if x.objectName() == "walkmanStatsResults"
-                   and x.property("count") == 35)
+                   and x.parentItem().property("category") == "artists" and x.property("count") == 35)
     def edge_peak(start, end):
         samples = []
         drag(view, start, end, lambda: samples.append(tuple(
@@ -345,7 +363,10 @@ Rectangle {
     top, bottom = edge_peak((235, 484), (235, 629))
     assert top > .45 and bottom == 0 and not page.property("artistFilter"), (top, bottom)
     top, bottom = edge_peak((235, 651), (235, 488))
-    assert results.property("contentY") > 50 and not page.property("artistFilter")
+    assert results.property("contentY") - results.property("originY") > 50 and not page.property("artistFilter"), (
+        results.property("contentY"), results.property("originY"), results.property("contentHeight"),
+        results.property("interactive"), page.property("artistFilter")
+    )
     assert top == bottom == 0, (top, bottom)
     results.setProperty("contentY", results.property("contentHeight") - results.height())
     QTest.qWait(350)
@@ -355,6 +376,61 @@ Rectangle {
     assert page.property("artistFilter") == "Artist 34", page.property("artistFilter")
     click(view, 300, 764)
     assert visible_item(screen, "walkmanStatsPage") is None
+    if "--stress" in sys.argv:
+        # A long chart must remain complete without copying the whole ranking to QML.
+        history = "".join(
+            sample_row(f"Artist {i % 201:03}", "Album", f"Song {i:04}", 250, "L", "2026-12-10")
+            for i in range(1500)
+        )
+        (root / "history.log").write_text(history * 80)
+        tickets = root / "covers-124"
+        (tickets / "requests").mkdir(parents=True)
+        for i in range(1, 21):
+            (tickets / "requests" / str(i)).touch()
+        (root / "covers.json").write_text(json.dumps({
+            "directory": "covers-124",
+            "tracks": [{"tags": [f"Artist {i:03}", "Album", f"Song {i:04}"], "id": i + 1, "picture": i + 1}
+                       for i in range(20)],
+        }))
+        scene_click(view, tile)
+        page = visible_item(screen, "walkmanStatsPage")
+        # Deliver consecutive filters faster than a large history can be read.
+        for mode in ("week", "month", "all", "week", "all"):
+            assert page.setProperty("periodMode", mode)
+            QTest.qWait(10)
+        wait_until(lambda: not page.property("loading"), "Latest filter never loaded")
+        assert summary() == {"plays": 120000, "seconds": 30000000, "count": 1500}, summary()
+        wait_until(lambda: page.property("outstandingPictures") == 2, "Visible artwork was not queued")
+        requested = page.property("waitingPictures").toVariant()
+        assert {key.rsplit("/", 1)[-1] for key in requested} == {"1", "2"}, requested
+        QTest.qWait(550)
+        assert page.property("outstandingPictures") == 2, "An off-screen picture was queued during an active batch"
+        for i in range(1, 21):
+            (tickets / f"{i}.state").write_text("none")
+        results = next(x for x in scene_items(page) if x.objectName() == "walkmanStatsResults"
+                       and x.property("count") == 1500)
+        for y in (0, 79 * 550, 79 * 1496, 79 * 30, 0):
+            assert results.setProperty("contentY", min(y, results.property("contentHeight") - results.height()))
+            wait_until(lambda: any(
+                item.objectName() == "walkmanStatsRankTitle" and item.isVisible() and item.property("text")
+                for item in scene_items(results)
+            ), f"Rows missing after jumping to offset {y}")
+        # With one page boundary on screen, prefetch must settle instead of
+        # repeatedly evicting and fetching opposite adjacent pages.
+        assert results.setProperty("contentY", 79 * 47)
+        tab = results.parentItem()
+        wait_until(lambda: set(tab.property("pages").toVariant()) == {"24", "48", "72", "0"},
+                   "The four pages around the visible boundary did not settle")
+        QTest.qWait(300)
+        assert tab.property("pendingPage") == -1
+        assert page.setProperty("periodMode", "month")
+        click(view, 300, 764)
+        assert visible_item(screen, "walkmanStatsPage") is None, "A query blocked navigation"
+        scene_click(view, tile)
+        page = visible_item(screen, "walkmanStatsPage")
+        wait_until(lambda: not page.property("loading"), "Worker did not reopen")
+        click(view, 300, 764)
+        print("Qt stress: 120,000 plays, 1,500 ranked rows, rapid filter changes and page jumps passed")
     scene_click(view, tile)
     click(view, 235, 137)
     click(view, 300, 764)

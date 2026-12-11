@@ -1,18 +1,65 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime/debug"
+	"runtime"
+	"strconv"
 	"syscall"
+	"time"
 )
+
+type inputs struct {
+	files  [4]os.FileInfo
+	mounts string
+}
+
+func snapshot(database, history string) (inputs, bool) {
+	mounts, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return inputs{}, false
+	}
+	state := inputs{mounts: string(mounts)}
+	for i, path := range [...]string{history, database, database + "-wal", database + "-journal"} {
+		f, err := os.Stat(path)
+		if err != nil && (i < 2 || !errors.Is(err, os.ErrNotExist)) {
+			return inputs{}, false
+		}
+		state.files[i] = f
+	}
+	return state, true
+}
+
+func (a inputs) unchanged(b inputs) bool {
+	if a.mounts != b.mounts {
+		return false
+	}
+	for i, f := range a.files {
+		other := b.files[i]
+		if f == nil && other == nil {
+			continue
+		}
+		if f == nil || other == nil || !sameFile(f, other) {
+			return false
+		}
+	}
+	return true
+}
 
 func main() {
 	if len(os.Args) != 4 {
 		fmt.Fprintln(os.Stderr, "usage: coverindex DATABASE HISTORY DIRECTORY")
 		os.Exit(2)
+	}
+	// Most disk and image work runs on this thread. Let playback and input
+	// take priority while the user is listening and using the screen.
+	runtime.LockOSThread()
+	if priority, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0); err == nil && 20-priority < 8 {
+		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 8)
 	}
 	if err := watch(os.Args[1], os.Args[2], os.Args[3]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -36,27 +83,104 @@ func watch(database, history, dir string) error {
 		return err
 	}
 	defer syscall.Close(fd)
-	if _, err = syscall.InotifyAddWatch(fd, marker, syscall.IN_CLOSE_NOWRITE); err != nil {
+	mainWatch, err := syscall.InotifyAddWatch(fd, marker, syscall.IN_CLOSE_NOWRITE)
+	if err != nil {
 		return err
 	}
 	if err := os.Chmod(marker, 0644); err != nil {
 		return err
 	}
 	var events [4096]byte
+	output := filepath.Join(dir, "index.json")
+	var currentState inputs
+	var priorOK bool
+	var current, previous *coverSession
+	pictureWatch := -1
+	var lastRefresh time.Time
+
+	refresh := func() error {
+		state, stateOK := snapshot(database, history)
+		if stateOK && priorOK && time.Since(lastRefresh) < 15*time.Minute && state.unchanged(currentState) {
+			if _, err := os.Stat(output); err == nil {
+				return nil
+			}
+		}
+		// Invalidate the published index before opening the library again.
+		_ = os.Remove(output)
+		result, next, err := prepareIndex(database, history, dir)
+		if err != nil {
+			return err
+		}
+		wd, err := syscall.InotifyAddWatch(fd, filepath.Join(next.dir, "requests"), syscall.IN_CLOSE_NOWRITE)
+		if err != nil {
+			_ = os.RemoveAll(next.dir)
+			return err
+		}
+		if err := writeIndex(output, result); err != nil {
+			_, _ = syscall.InotifyRmWatch(fd, uint32(wd))
+			_ = os.RemoveAll(next.dir)
+			return err
+		}
+		if pictureWatch >= 0 {
+			_, _ = syscall.InotifyRmWatch(fd, uint32(pictureWatch))
+		}
+		if previous != nil {
+			_ = os.RemoveAll(previous.dir)
+		}
+		previous = nil
+		if current != nil {
+			if stateOK && priorOK && state.mounts == currentState.mounts {
+				previous = current
+			} else {
+				_ = os.RemoveAll(current.dir)
+			}
+		}
+		pictureWatch, current, currentState, priorOK = wd, next, state, stateOK
+		lastRefresh = time.Now()
+		return nil
+	}
+
 	for {
-		_, err := syscall.Read(fd, events[:])
+		n, err := syscall.Read(fd, events[:])
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		output := filepath.Join(dir, "index.json")
-		// A previous result must not end polling before the new card is indexed.
-		_ = os.Remove(output)
-		if err := generate(database, history, output, os.Open); err != nil {
-			fmt.Fprintln(os.Stderr, err)
+		for offset := 0; offset+syscall.SizeofInotifyEvent <= n; {
+			event := events[offset:]
+			wd := int(int32(binary.NativeEndian.Uint32(event)))
+			mask := binary.NativeEndian.Uint32(event[4:])
+			length := int(binary.NativeEndian.Uint32(event[12:]))
+			first := offset + syscall.SizeofInotifyEvent
+			offset = first + length
+			if offset > n {
+				break
+			}
+			if mask&syscall.IN_CLOSE_NOWRITE == 0 {
+				continue
+			}
+			if wd == mainWatch {
+				if err := refresh(); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				continue
+			}
+			if wd != pictureWatch || current == nil {
+				continue
+			}
+			number, err := strconv.Atoi(string(bytes.TrimRight(events[first:offset], "\x00")))
+			if err != nil {
+				continue
+			}
+			var reuse pictures
+			if previous != nil {
+				reuse = previous.files
+			}
+			if err := current.fetch(number, reuse, os.Open); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
 		}
-		debug.FreeOSMemory()
 	}
 }

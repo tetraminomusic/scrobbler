@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -18,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,8 +45,24 @@ type match struct {
 }
 
 type index struct {
-	Tracks   []match  `json:"tracks"`
-	Pictures []string `json:"pictures"`
+	Tracks    []match `json:"tracks"`
+	Directory string  `json:"directory"`
+}
+
+type cachedPicture struct {
+	file os.FileInfo
+	path string
+	size int
+}
+
+type pictures map[source]cachedPicture
+
+type coverSession struct {
+	dir     string
+	sources [][]source
+	done    map[int]bool
+	files   pictures
+	bytes   int
 }
 
 func played(path string) (map[tags]int, error) {
@@ -142,9 +158,9 @@ func mediaPaths(name string) []string {
 	return nil
 }
 
-func thumbnail(s source, open func(string) (*os.File, error)) (string, error) {
+func openImage(s source, open func(string) (*os.File, error)) (*os.File, os.FileInfo, int64, error) {
 	if s.Offset < 0 || s.Size < 0 || s.Size > maxBytes {
-		return "", fmt.Errorf("invalid image range")
+		return nil, nil, 0, fmt.Errorf("invalid image range")
 	}
 	var file *os.File
 	for _, name := range mediaPaths(s.File) {
@@ -155,30 +171,34 @@ func thumbnail(s source, open func(string) (*os.File, error)) (string, error) {
 		}
 	}
 	if file == nil {
-		return "", os.ErrNotExist
+		return nil, nil, 0, os.ErrNotExist
 	}
-	defer file.Close()
 	stat, err := file.Stat()
 	if err != nil || !stat.Mode().IsRegular() || s.Offset >= stat.Size() {
-		return "", fmt.Errorf("unavailable image")
+		file.Close()
+		return nil, nil, 0, fmt.Errorf("unavailable image")
 	}
 	if s.Size == 0 {
 		s.Size = stat.Size() - s.Offset
 	}
 	if s.Size > maxBytes || s.Size > stat.Size()-s.Offset {
-		return "", fmt.Errorf("image too large or truncated")
+		file.Close()
+		return nil, nil, 0, fmt.Errorf("image too large or truncated")
 	}
-	reader := io.NewSectionReader(file, s.Offset, s.Size)
+	return file, stat, s.Size, nil
+}
+
+func thumbnail(reader *io.SectionReader) ([]byte, error) {
 	config, _, err := image.DecodeConfig(reader)
 	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > 4000000/config.Height {
-		return "", fmt.Errorf("unsupported image dimensions")
+		return nil, fmt.Errorf("unsupported image dimensions")
 	}
 	if _, err = reader.Seek(0, io.SeekStart); err != nil {
-		return "", err
+		return nil, err
 	}
 	img, _, err := image.Decode(reader)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	const side = 64
 	small := image.NewRGBA(image.Rect(0, 0, side, side))
@@ -189,9 +209,9 @@ func thumbnail(s source, open func(string) (*os.File, error)) (string, error) {
 	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, small, &jpeg.Options{Quality: 85}); err != nil {
-		return "", err
+		return nil, err
 	}
-	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+	return buf.Bytes(), nil
 }
 
 func albumKey(key tags) [2]string {
@@ -201,20 +221,71 @@ func albumKey(key tags) [2]string {
 	return [2]string{key[0], key[1]}
 }
 
-func generate(db, history, output string, open func(string) (*os.File, error)) error {
+func preparePicture(s source, path string, remaining int, previous pictures, open func(string) (*os.File, error)) (cachedPicture, error) {
+	file, stat, size, err := openImage(s, open)
+	if err != nil {
+		return cachedPicture{}, err
+	}
+	defer file.Close()
+	if old, ok := previous[s]; ok && old.size <= remaining && sameFile(old.file, stat) {
+		if err := os.Link(old.path, path); err == nil {
+			return cachedPicture{stat, path, old.size}, nil
+		}
+	}
+	data, err := thumbnail(io.NewSectionReader(file, s.Offset, size))
+	if err != nil {
+		return cachedPicture{}, err
+	}
+	if len(data) > remaining {
+		return cachedPicture{}, fmt.Errorf("thumbnail exceeds remaining budget")
+	}
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		return cachedPicture{}, err
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		return cachedPicture{}, err
+	}
+	return cachedPicture{stat, path, len(data)}, nil
+}
+
+func sameFile(a, b os.FileInfo) bool {
+	return os.SameFile(a, b) && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
+}
+
+func prepareIndex(db, history, directory string) (index, *coverSession, error) {
 	wanted, err := played(history)
 	if err != nil {
-		return err
+		return index{}, nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	found, err := lookup(ctx, db, wanted)
 	if err != nil {
-		return err
+		return index{}, nil, err
 	}
-	result := index{Tracks: []match{}, Pictures: []string{}}
+	dir, err := os.MkdirTemp(directory, "covers-")
+	if err != nil {
+		return index{}, nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			os.RemoveAll(dir)
+		}
+	}()
+	if err := os.Chmod(dir, 0755); err != nil {
+		return index{}, nil, err
+	}
+	requests := filepath.Join(dir, "requests")
+	if err := os.Mkdir(requests, 0755); err != nil {
+		return index{}, nil, err
+	}
+	if err := os.Chmod(requests, 0755); err != nil {
+		return index{}, nil, err
+	}
+	result := index{Tracks: []match{}, Directory: filepath.Base(dir)}
 	albums := make(map[[2]string]int)
-	size := 0
+	session := &coverSession{dir: dir, done: make(map[int]bool), files: make(pictures)}
 	keys := make([]tags, 0, len(found))
 	for key := range found {
 		keys = append(keys, key)
@@ -227,20 +298,65 @@ func generate(db, history, output string, open func(string) (*os.File, error)) e
 	})
 	for _, key := range keys {
 		s := found[key]
+		if len(mediaPaths(s.File)) == 0 || s.Offset < 0 || s.Size < 0 || s.Size > maxBytes {
+			continue
+		}
 		album := albumKey(key)
 		picture := albums[album]
-		if picture == 0 && len(result.Pictures) < maxPictures && size < 2<<20 && ctx.Err() == nil {
-			if encoded, err := thumbnail(s, open); err == nil {
-				size += len(encoded)
-				result.Pictures = append(result.Pictures, encoded)
-				picture = len(result.Pictures)
-				albums[album] = picture
+		if picture == 0 {
+			if len(session.sources) >= maxPictures {
+				continue
 			}
+			picture = len(session.sources) + 1
+			path := filepath.Join(requests, strconv.Itoa(picture))
+			// A zero-length trigger reserves no data blocks in tmpfs.
+			if err := os.WriteFile(path, nil, 0644); err != nil {
+				return index{}, nil, err
+			}
+			if err := os.Chmod(path, 0644); err != nil {
+				return index{}, nil, err
+			}
+			session.sources = append(session.sources, nil)
+			albums[album] = picture
+		}
+		if len(session.sources[picture-1]) < 3 {
+			session.sources[picture-1] = append(session.sources[picture-1], s)
 		}
 	}
 	for _, key := range keys {
 		result.Tracks = append(result.Tracks, match{key, found[key].ID, albums[albumKey(key)]})
 	}
+	committed = true
+	return result, session, nil
+}
+
+func (s *coverSession) fetch(number int, previous pictures, open func(string) (*os.File, error)) error {
+	if number < 1 || number > len(s.sources) || s.done[number] {
+		return nil
+	}
+	base := filepath.Join(s.dir, strconv.Itoa(number))
+	result := "none"
+	for _, source := range s.sources[number-1] {
+		if s.bytes >= 2<<20 {
+			break
+		}
+		file, err := preparePicture(source, base+".jpg", (2<<20)-s.bytes, previous, open)
+		if err == nil {
+			s.files[source] = file
+			s.bytes += file.size
+			result = "jpg"
+			break
+		}
+		_ = os.Remove(base + ".jpg")
+	}
+	if err := writeAtomic(base+".state", []byte(result)); err != nil {
+		return err
+	}
+	s.done[number] = true
+	return nil
+}
+
+func writeIndex(output string, result index) error {
 	data, err := json.Marshal(result)
 	if err != nil {
 		return err
@@ -248,6 +364,10 @@ func generate(db, history, output string, open func(string) (*os.File, error)) e
 	if len(data) > maxBytes {
 		return fmt.Errorf("index exceeds limit")
 	}
+	return writeAtomic(output, data)
+}
+
+func writeAtomic(output string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(output), ".covers-*")
 	if err != nil {
 		return err

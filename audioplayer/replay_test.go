@@ -108,3 +108,74 @@ func TestResumeAndGaplessAdvance(t *testing.T) {
 		}
 	}
 }
+
+func TestEndOfStreamAccounting(t *testing.T) {
+	const uri = "/data/mnt/external/MUSIC/song.mp3"
+	for _, test := range []struct {
+		name        string
+		beforeSeek  int
+		afterSeek   int
+		endPosition int64
+		want        []bool
+	}{
+		{"finish below threshold", 8, 0, 120000000, []bool{false}},
+		{"track already counted", 70, 0, 120000000, []bool{true}},
+		{"rewind to start and finish", 70, 119, 120000000, []bool{true, true}},
+		{"seek to the middle and finish", 70, 67, 120000000, []bool{true}},
+		{"unknown end position", 70, 119, 0, []bool{true}},
+		{"position of another stream", 70, 119, 650000, []bool{true}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			out := make(chan playerevents.PlayerEvent, 8)
+			p := New().WithState(StateExecuting).WithClock(&staticClock{}).
+				WithResolver(&DumbResolver{duration: 120}).WithPlayerEventEmitter(out)
+			report := func(err error) {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			tick := func(n int) {
+				for i := 0; i < n; i++ {
+					report(p.Tick())
+				}
+			}
+			p.SetContentURI(uri)
+			tick(test.beforeSeek)
+			if test.afterSeek != 0 {
+				p.consumeEvent(parser.EventSeek{}, report)
+				report(p.SetState(StateExecuting, StatePause))
+				tick(15)
+				report(p.SetState(StatePause, StateExecuting))
+				tick(test.afterSeek)
+			}
+			p.consumeEvent(parser.EventEndOfStream{PositionUS: test.endPosition}, report)
+			p.consumeEvent(parser.EventEndOfStream{PositionUS: test.endPosition}, report)
+			if len(out) != len(test.want) {
+				t.Fatalf("got %d entries, want %d", len(out), len(test.want))
+			}
+			for i, want := range test.want {
+				row := (<-out).(playerevents.PlayerEventTrackListened).Content
+				if row.Track != uri || row.Rating != want || row.StartedAt != int64(12345+i) {
+					t.Fatalf("entry %d: %+v", i, row)
+				}
+			}
+		})
+	}
+}
+
+func TestTickStopsAfterResolutionOnPause(t *testing.T) {
+	p := New().WithState(StatePause).WithResolver(&DumbResolver{duration: 120})
+	p.SetContentURI("/data/mnt/external/MUSIC/song.mp3")
+	if !p.needsTick() {
+		t.Fatal("first metadata lookup was suppressed")
+	}
+	if err := p.Tick(); err != nil {
+		t.Fatal(err)
+	}
+	if p.needsTick() || p.CurrentTrack.PlayingFor != 0 {
+		t.Fatal("paused song still uses the playback ticker")
+	}
+	if err := p.SetState(StatePause, StateExecuting); err != nil || !p.needsTick() {
+		t.Fatal("the ticker did not resume")
+	}
+}
