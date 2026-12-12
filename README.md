@@ -1,10 +1,13 @@
 # Walkman Scrobbler
 
-Keep a listening history on your Sony Walkman and browse it from the music library. See which tracks you played most this week, which albums you returned to all year, or how your favorite artists rank by total track duration.
+Browse your listening history from the music library on a **Sony NW-A55 running stock firmware 1.02**. Find your most-played album this week, revisit a favorite artist, or save the tracks that defined your year. Music on internal storage and microSD contributes to the same history.
 
-**[Download Statistics for Windows](https://github.com/tetraminomusic/scrobbler/releases/latest)** · [Installation guide](INSTALL-STATISTICS.md) · [How plays count](#how-plays-count)
+| Choose your edition | What opens in the library | Windows installer |
+| --- | --- | --- |
+| **Native Statistics** | Track, artist and album charts with artwork, date filters and sorting. | [Download Summary r12](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r12/NW-A55-Stock-Statistics-Summary-r12.zip) |
+| **Native Statistics + Wrapped** | All the same charts, plus an on-demand year in review and top-25 playlist export. | [Download Wrapped r12](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r12/NW-A55-Stock-Statistics-Wrapped-r12.zip) |
 
-**Scrobbler** saves plays and skips to `.scrobbler.log`. **Native Statistics** is an optional screen that reads that history directly on the player. Install Scrobbler first. The current Statistics package updates the existing logging service as part of setup.
+Install **one edition**. Both use your existing Scrobbler diary. First-time setup requires Scrobbler and a backup of your player. The on-player interface is in Russian. [Installation and recovery guide](INSTALL-STATISTICS.md) · [Release notes](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r12)
 
 ## Native Statistics
 
@@ -12,11 +15,11 @@ Keep a listening history on your Sony Walkman and browse it from the music libra
 
 Open **Library → Статистика** to see your listening summary. The tile appears after the last library category, sometimes on the next page. It uses Sony’s existing interface and works without Wampy or Walkman One.
 
-| Weekly track chart | Artists by duration | Custom date range |
+| Weekly track chart | Artists by duration | Year in review |
 | :---: | :---: | :---: |
-| <img src="images/statistics/walkman-r5.png" width="240" alt="NW-A55 showing 76 plays, total track duration and album covers"> | <img src="images/statistics/artists-qt.png" width="240" alt="Artist rankings sorted by total track duration"> | <img src="images/statistics/dates-qt.png" width="240" alt="Day, month and year wheels for choosing a date range"> |
+| <img src="images/statistics/walkman-r5.png" width="230" alt="NW-A55 weekly chart with 76 plays and album artwork"> | <img src="images/statistics/artists-qt.png" width="230" alt="Artists ranked by full track duration"> | <img src="images/statistics/wrapped-qt.png" width="230" alt="Annual recap with favorite artist, track and album, and the playlist export button"> |
 
-*The first screenshot comes from an NW-A55. The other two show the r5 interface running in desktop Qt with sample data.*
+*The weekly chart was captured on an NW-A55. The artist and Wrapped screens were captured in desktop Qt with sample history.* [View the custom date picker](images/statistics/dates-qt.png)
 
 ### Explore your history
 
@@ -26,6 +29,12 @@ Open **Library → Статистика** to see your listening summary. The til
 - **Use the bottom bar.** Back moves up one level. Library returns to the category grid. Now Playing opens the current track. The toolbox opens Sony’s options menu over the current screen.
 
 Artwork comes from the Walkman library. Statistics matches the artist, album and track title, so existing log entries can show covers even if they contain no file path. It prepares artwork for visible rows after scrolling stops and reuses thumbnails when available. After inserting a microSD card, wait for the library scan to finish, then reopen Statistics.
+
+### Wrapped edition
+
+1. Open **Статистика → Итоги года** (Year in review), turn the year wheel and tap **Применить**. The recap shows counted plays, distinct tracks, total track duration and your top artist, track and album. Ties use total track duration, then the earliest occurrence in the diary.
+2. Tap **Сохранить плейлист топ-25** to export up to 25 tracks ranked across both drives. The recap itself only reads the diary. Export looks up the current files in the Sony library, skips missing or ambiguous matches and reports how many entries went to each drive.
+3. Open **Playlists** after the next library scan. Each drive gets its own UTF-8 `.m3u` in `MUSIC` when it has matches. Exporting the same ordered paths reuses the file. A changed list gets a new filename, so you can keep both. Sony requires tracks and their playlist to share a storage volume. [Sony playlist guide](https://helpguide.sony.net/dmp/nwa50/v1/en/contents/TP0002342863.html)
 
 ## Install Statistics
 
@@ -68,7 +77,9 @@ make build
 make release
 ```
 
-The [Statistics source](stock-statistics/) has a separate build. [build_resources.py](stock-statistics/build_resources.py) verifies the stock player executable before patching a copy. [build_package.py](stock-statistics/build_package.py) needs a local 1.02 firmware audit, reference updater files, ARMv7 binaries for the cover helper and Scrobbler, Node.js and NSIS. Pass the Scrobbler binary with `--scrobbler`.
+The [Statistics source](stock-statistics/) has a separate build. [build_resources.py](stock-statistics/build_resources.py) verifies the stock player executable before patching a copy. [build_package.py](stock-statistics/build_package.py) needs a local 1.02 firmware audit, reference updater files, ARMv7 binaries for the cover helper and Scrobbler, Node.js and NSIS. Pass the Scrobbler binary with `--scrobbler`. Add `--wrapped` for the edition with annual recaps.
+
+To check chart calculations, run `node stock-statistics/test_worker.cjs`. With desktop PyQt5 installed, compare two worker revisions using `python3 stock-statistics/bench_qt.py path/to/older/StatsWorker.js`. For annual recap allocations, run `go test ./stock-statistics/coverindex -run '^$' -bench BenchmarkAnnual -benchmem`.
 
 <details>
 <summary>Upstream Scrobbler compatibility</summary>

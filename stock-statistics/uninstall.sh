@@ -1,6 +1,6 @@
 #!/bin/sh
 BB=/xbin/busybox
-payload=/system/vendor/unknown321/walkman-stats-v11
+payload=/system/vendor/unknown321/walkman-stats-v12
 hook='    exec /bin/sh /init.walkman-stats.sh'
 
 fail() { printf '%s\n' "Walkman Stats: $*" >&2; exit 1; }
@@ -17,7 +17,7 @@ trap '"$BB" rm -f "$next"' EXIT
 "$BB" rm -f "$INITRD_UNPACKED/init.walkman-stats.sh" /contents/WALKMAN-STATS-ONCE /contents/WALKMAN-STATS-OFF
 if "$BB" mount -t ext4 -o rw /emmc@android /system; then
     if [ -d "$payload" ] && [ ! -L "$payload" ]; then
-        for file in HgrmMediaPlayerApp coverindex StatsPage.qml StatsButton.qml StatsGlyph.qml StatsTile.qml StatsWheel.qml Stats.js StatsWorker.js; do
+        for file in HgrmMediaPlayerApp coverindex @DATA_FILES@; do
             "$BB" rm -f "$payload/$file"
         done
         "$BB" rmdir "$payload"

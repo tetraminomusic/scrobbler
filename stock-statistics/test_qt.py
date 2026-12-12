@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import shutil
+import sqlite3
+import subprocess
 import sys
 import tempfile
 from time import perf_counter
@@ -145,10 +147,13 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
         "directory": "covers-123",
     })
     qml = (root / "StatsPage.qml").read_text(encoding="utf-8")
+    wrapped_helper = Path(sys.argv[sys.argv.index("--wrapped-helper") + 1]).resolve() if "--wrapped-helper" in sys.argv else None
+    if wrapped_helper:
+        qml = qml.replace("wrappedEnabled: false", "wrappedEnabled: true")
     (root / "StatsPage.qml").write_text(
         qml.replace("file:///contents/.scrobbler.log", module + "history.log")
-           .replace("file:///tmp/walkman-stats-v11/index.json", module + "covers.json")
-           .replace("file:///tmp/walkman-stats-v11/request", module + "request"), encoding="utf-8")
+           .replace("file:///tmp/walkman-stats-v12/index.json", module + "covers.json")
+           .replace("file:///tmp/walkman-stats-v12/request", module + "request"), encoding="utf-8")
 
     stubs = {
         "ScreenBase": 'Item { clip: true }',
@@ -431,6 +436,47 @@ Rectangle {
         wait_until(lambda: not page.property("loading"), "Worker did not reopen")
         click(view, 300, 764)
         print("Qt stress: 120,000 plays, 1,500 ranked rows, rapid filter changes and page jumps passed")
+    if wrapped_helper:
+        service = root / "wrap-service"
+        database = root / "wrap.db"
+        with sqlite3.connect(database) as db:
+            db.executescript("CREATE TABLE object_body(object_id,parent_id,filename,title,artist_id,album_id,media_type);"
+                             "CREATE TABLE artists(id,value); CREATE TABLE albums(id,value);")
+        (root / "history.log").write_text("".join(sample_row(*row) for row in rows), encoding="utf-8")
+        helper = subprocess.Popen([str(wrapped_helper), str(database), str(root / "history.log"), str(service), "--wrapped"])
+        try:
+            wait_until(lambda: (service / "actions/prepare").exists(), "Wrapped helper did not start")
+            scene_click(view, tile)
+            page = visible_item(screen, "walkmanStatsPage")
+            page.setProperty("coverRequest", QUrl.fromLocalFile(str(service / "request")))
+            page.setProperty("wrappedYear", 2026)
+            def open_recap():
+                scene_click(view, next(x for x in scene_items(page) if x.property("label") == "Итоги года"))
+                assert page.property("dateMode") == "wrapYear"
+                scene_click(view, next(x for x in scene_items(page) if x.isVisible() and x.property("label") == "Применить"))
+                w = visible_item(page, "walkmanWrapped")
+                wait_until(lambda: not w.property("phase"), "Annual recap timed out", 10000)
+                return w
+            wrap = open_recap()
+            report = wrap.property("summary").toVariant()
+            assert report["Year"] == 2026 and report["Plays"] == 3 and report["Seconds"] == 764, report
+            assert report["Track"]["Title"] == "Enjoy the Silence" and report["Songs"] == 2, report
+            if "--capture-wrapped" in sys.argv:
+                grab = page.grabToImage()
+                QTest.qWait(250)
+                assert grab.image().save(sys.argv[sys.argv.index("--capture-wrapped") + 1])
+            scene_click(view, visible_item(wrap, "walkmanExportWrapped"))
+            wait_until(lambda: "Пропущено: 2" in wrap.property("status"), "Export did not consume the current year")
+            click(view, 27, 62)
+            (root / "history.log").write_text(sample_row("A", "B", "New", 180, "L", "2026-01-01"))
+            wrap = open_recap()
+            assert wrap.property("summary").toVariant()["Track"]["Title"] == "New", "A stale annual reply was displayed"
+            click(view, 300, 764)
+            assert visible_item(screen, "walkmanStatsPage") is None
+        finally:
+            helper.terminate()
+            helper.wait(timeout=3)
+        print("Wrapped: native year picker, real inotify service, annual totals, export response and cache invalidation passed")
     scene_click(view, tile)
     click(view, 235, 137)
     click(view, 300, 764)

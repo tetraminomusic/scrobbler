@@ -70,10 +70,32 @@ function totals(history, range, artist, album, mode) {
     // Keep file order when the player's clock has been changed.
     var first = history.ordered ? lowerBound(history.times, range[0]) : 0;
     var last = history.ordered ? lowerBound(history.times, range[1]) : history.times.length;
+    // Keep at most one date range. Only repeated, bounded libraries benefit
+    // from a per-song rollup; narrow queries keep their direct binary slice.
+    var rollup = null;
+    if (history.songs.length <= 8192 && last - first >= Math.max(512, history.songs.length * 2)) {
+        rollup = history.rollup;
+        if (!rollup || rollup.lo !== range[0] || rollup.hi !== range[1]) {
+            var ids = [], counts = [], lengths = [];
+            for (var pos = first; pos < last; pos++) {
+                if (!history.ordered && (history.times[pos] < range[0] || history.times[pos] >= range[1])) continue;
+                var songId = history.trackIds[pos];
+                if (!counts[songId]) {
+                    ids.push(songId);
+                    counts[songId] = 0;
+                    lengths[songId] = 0;
+                }
+                counts[songId]++;
+                lengths[songId] += history.durations[pos];
+            }
+            rollup = history.rollup = {lo: range[0], hi: range[1], ids: ids, counts: counts, lengths: lengths};
+        }
+        first = 0;
+        last = rollup.ids.length;
+    }
     for (var i = first; i < last; i++) {
-        var time = history.times[i];
-        if (!history.ordered && (time < range[0] || time >= range[1])) continue;
-        var song = history.songs[history.trackIds[i]];
+        if (!rollup && !history.ordered && (history.times[i] < range[0] || history.times[i] >= range[1])) continue;
+        var song = history.songs[rollup ? rollup.ids[i] : history.trackIds[i]];
         if ((artist && artist !== song.artist) || (album && album !== song.album)) continue;
         var id = byArtist ? song.artistId : byAlbum ? song.albumId : song.id;
         var group = byId[id];
@@ -89,10 +111,12 @@ function totals(history, range, artist, album, mode) {
             included[song.id] = true;
             group.songs.push(song);
         }
-        group.plays++;
-        group.seconds += history.durations[i];
-        plays++;
-        seconds += history.durations[i];
+        var n = rollup ? rollup.counts[song.id] : 1;
+        var length = rollup ? rollup.lengths[song.id] : history.durations[i];
+        group.plays += n;
+        group.seconds += length;
+        plays += n;
+        seconds += length;
     }
     return { groups: groups, plays: plays, seconds: seconds };
 }

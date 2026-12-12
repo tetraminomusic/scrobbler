@@ -8,12 +8,13 @@ import sys
 import tarfile
 import tempfile
 
-from build_resources import build
+from build_resources import RUNTIME, build
 
 package, audit = map(Path, sys.argv[1:3])
 reference = audit / "system/vendor/sony/bin/HgrmMediaPlayerApp"
 stock = reference.read_bytes()
-expected, _ = build(stock)
+runtime = RUNTIME.replace("-v12", "-w12") if "--wrapped" in sys.argv else RUNTIME
+expected, _ = build(stock, runtime)
 
 with tempfile.TemporaryDirectory(prefix="walkman-summary-install-") as directory:
     root = Path(directory)
@@ -23,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-install-") as directory
     system = root / "system"
     vendor = system / "vendor/unknown321"
     app = system / "vendor/sony/bin/HgrmMediaPlayerApp"
-    patched = vendor / "walkman-stats-v11"
+    patched = vendor / Path(runtime).name
     disabled = storage / "WALKMAN-STATS-OFF"
     bind_log = root / "bind.log"
     for path in (tools, ramdisk, storage, vendor / "bin", app.parent):
@@ -57,7 +58,7 @@ esac
     hook = "    exec /bin/sh /init.walkman-stats.sh\n"
     init = ramdisk / "init.rc"
     init.write_text(original_init.replace("    class_start hagoromo\n", hook + "    class_start hagoromo\n"))
-    prior = vendor / "walkman-stats-v10"
+    prior = vendor / "walkman-stats-v11"
     prior.mkdir()
     (prior / "StatsPage.qml").write_text("prior summary")
     boot = ramdisk / "init.walkman-stats.sh"
@@ -84,7 +85,7 @@ esac
             "/xbin/busybox": str(busybox),
             "/contents": str(storage),
             "/opt2/stock/conf_bk": str(root / "unsupported-conf"),
-            "/tmp/walkman-stats-v11": str(root / "covers"),
+            "/tmp/" + Path(runtime).name: str(root / "covers"),
             "/db/MTPDB.dat": str(root / "unused.db"),
         }
         for before, after in substitutions.items():
@@ -115,6 +116,22 @@ esac
     assert scrobbler.read_bytes() == updated_scrobbler
     assert (prior / "StatsPage.qml").read_text() == "prior summary"
     run(payload / "run.sh")
+    if "--other" in sys.argv:
+        other = Path(sys.argv[sys.argv.index("--other") + 1])
+        other_payload = root / "other-edition"
+        with tarfile.open(other / "userdata.tar.gz") as archive:
+            archive.extractall(other_payload, filter="data")
+        run(other_payload / "run.sh")
+        assert boot.read_bytes() == (other_payload / boot.name).read_bytes()
+        assert init.read_bytes() == initial_upgrade_init
+        run(payload / "run.sh")
+        assert boot.read_bytes() == (payload / boot.name).read_bytes()
+        assert init.read_bytes() == initial_upgrade_init and app.read_bytes() == stock
+        assert history.read_bytes() == b"existing scrobbler history"
+    wrapped = "--wrapped" in sys.argv
+    assert (patched / "StatsWrapped.qml").exists() == wrapped
+    assert ("wrappedEnabled: true" in (patched / "StatsPage.qml").read_text()) == wrapped
+    assert (" --wrapped " in boot.read_text()) == wrapped
     # Do not execute the ARM helper during a simulated boot.
     boot.write_text(boot.read_text().replace('GOMEMLIMIT=24MiB GOMAXPROCS=1 "$payload/coverindex"', 'true'))
     run(boot, bind_fail="1")

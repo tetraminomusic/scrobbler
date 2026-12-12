@@ -11,8 +11,8 @@ Rectangle {
     signal pageReady(var page)
 
     property url historySource: "file:///contents/.scrobbler.log"
-    property url coverSource: "file:///tmp/walkman-stats-v11/index.json"
-    property url coverRequest: "file:///tmp/walkman-stats-v11/request"
+    property url coverSource: "file:///tmp/walkman-stats-v12/index.json"
+    property url coverRequest: "file:///tmp/walkman-stats-v12/request"
     property var today: new Date()
     property int year: today.getUTCFullYear()
     property string periodMode: "week"
@@ -46,6 +46,9 @@ Rectangle {
         artist: artistFilter, album: albumFilter, category: category, timeFirst: timeFirst
     })
     property string dateMode: ""
+    readonly property bool wrappedEnabled: false
+    property int wrappedYear: today.getUTCFullYear()
+    readonly property bool pickingYear: dateMode === "year" || dateMode === "wrapYear"
     property int dateEdge: 0
     property var draft: [[2000, 1, 1], [2000, 1, 1]]
     property string dateError: ""
@@ -211,14 +214,14 @@ Rectangle {
     }
 
     function openPeriod(mode) {
-        if (mode !== "custom" && mode !== "year") {
+        if (mode !== "custom" && mode !== "year" && mode !== "wrapYear") {
             periodMode = mode;
             return;
         }
         var now = Stats.dateParts(today);
         dateEdge = 0;
         dateError = "";
-        if (mode === "year") draft = [[year, 1, 1], now];
+        if (mode === "year" || mode === "wrapYear") draft = [[mode === "year" ? year : wrappedYear, 1, 1], now];
         else draft = [
             firstDate ? Stats.dateParts(new Date(Stats.dateOnly(firstDate) * 1000)) : [now[0], now[1], 1],
             lastDate ? Stats.dateParts(new Date(Stats.dateOnly(lastDate) * 1000)) : now
@@ -237,6 +240,11 @@ Rectangle {
     }
 
     function applyPeriod() {
+        if (dateMode === "wrapYear") {
+            wrappedYear = currentDate[0];
+            dateMode = "wrapped";
+            return;
+        }
         if (dateMode === "year") year = currentDate[0];
         else {
             var start = Stats.dateString(draft[0]), end = Stats.dateString(draft[1]);
@@ -299,11 +307,18 @@ Rectangle {
         Text {
             x: view.dateMode ? 63 : 108
             anchors.verticalCenter: parent.verticalCenter
-            text: view.dateMode === "custom" ? "Период" : view.dateMode === "year" ? "Выбрать год" : "Статистика"
+            text: view.dateMode === "custom" ? "Период" : view.pickingYear ? "Выбрать год" :
+                  view.dateMode === "wrapped" ? "Итоги " + view.wrappedYear : "Статистика"
             color: "#f0f0f0"
             font { pixelSize: 29; weight: Font.Light }
         }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#444444" }
+        StatsButton {
+            visible: view.wrappedEnabled && !view.dateMode
+            anchors.right: parent.right; width: 143; height: parent.height
+            label: "Итоги года"; textSize: 20
+            onClicked: view.openPeriod("wrapYear")
+        }
     }
 
     Item {
@@ -438,7 +453,7 @@ Rectangle {
                 property int edge: 0
                 onFirstBlockChanged: pageTimer.start()
                 onLastBlockChanged: pageTimer.start()
-                onFirstRowChanged: artworkTimer.restart()
+                onFirstRowChanged: if (!results.moving && !pager.moving) artworkTimer.restart()
 
                 function entryAt(index) {
                     var start = index - index % view.pageSize;
@@ -673,13 +688,13 @@ Rectangle {
 
     Loader {
         anchors { top: titleBar.bottom; bottom: parent.bottom; left: parent.left; right: parent.right; topMargin: 16 }
-        active: view.dateMode !== ""
+        active: view.pickingYear || view.dateMode === "custom"
         sourceComponent: Component {
             Column {
                 id: calendar
                 spacing: 19
                 Item {
-                    visible: view.dateMode === "year"
+                    visible: view.pickingYear
                     width: 1
                     // Offset the caption so the selected number sits at screen centre.
                     height: Math.max(0, Math.round(400 - view.parent.y - titleBar.height - 16 -
@@ -744,5 +759,11 @@ Rectangle {
                 }
             }
         }
+    }
+    Loader {
+        anchors { top: titleBar.bottom; bottom: parent.bottom; left: parent.left; right: parent.right; bottomMargin: 2 }
+        active: view.wrappedEnabled && view.dateMode === "wrapped"
+        source: active ? "StatsWrapped.qml" : ""
+        onLoaded: item.open(view.wrappedYear, view.coverRequest.toString().replace(/request$/, ""))
     }
 }

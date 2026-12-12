@@ -51,8 +51,9 @@ func (a inputs) unchanged(b inputs) bool {
 }
 
 func main() {
-	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: coverindex DATABASE HISTORY DIRECTORY")
+	wrapped := len(os.Args) == 5 && os.Args[4] == "--wrapped"
+	if len(os.Args) != 4 && !wrapped {
+		fmt.Fprintln(os.Stderr, "usage: coverindex DATABASE HISTORY DIRECTORY [--wrapped]")
 		os.Exit(2)
 	}
 	// Most disk and image work runs on this thread. Let playback and input
@@ -61,13 +62,13 @@ func main() {
 	if priority, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0); err == nil && 20-priority < 8 {
 		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 8)
 	}
-	if err := watch(os.Args[1], os.Args[2], os.Args[3]); err != nil {
+	if err := watch(os.Args[1], os.Args[2], os.Args[3], wrapped); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func watch(database, history, dir string) error {
+func watch(database, history, dir string, wrapped bool) error {
 	if err := os.Mkdir(dir, 0755); err != nil {
 		return err
 	}
@@ -83,6 +84,24 @@ func watch(database, history, dir string) error {
 		return err
 	}
 	defer syscall.Close(fd)
+	wrapWatch := -1
+	actions := filepath.Join(dir, "actions")
+	wrap := wrapSession{directory: dir, actions: actions, serial: make(map[string]int)}
+	if wrapped {
+		if err := os.Mkdir(actions, 0755); err != nil {
+			return err
+		}
+		if err := os.Chmod(actions, 0755); err != nil {
+			return err
+		}
+		wrapWatch, err = syscall.InotifyAddWatch(fd, actions, syscall.IN_CLOSE_NOWRITE)
+		if err != nil {
+			return err
+		}
+		if err := writeAtomic(filepath.Join(actions, "prepare"), []byte("ready")); err != nil {
+			return err
+		}
+	}
 	mainWatch, err := syscall.InotifyAddWatch(fd, marker, syscall.IN_CLOSE_NOWRITE)
 	if err != nil {
 		return err
@@ -163,6 +182,13 @@ func watch(database, history, dir string) error {
 			}
 			if wd == mainWatch {
 				if err := refresh(); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+				}
+				continue
+			}
+			if wd == wrapWatch {
+				action := string(bytes.TrimRight(events[first:offset], "\x00"))
+				if err := wrap.handle(action, database, history); err != nil {
 					fmt.Fprintln(os.Stderr, err)
 				}
 				continue

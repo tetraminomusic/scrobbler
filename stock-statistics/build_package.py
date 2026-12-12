@@ -11,11 +11,11 @@ import subprocess
 import tarfile
 import zipfile
 
-from build_resources import build
+from build_resources import RUNTIME, build, substitute
 
 SOURCE = Path(__file__).resolve().parent
 BOOTSTRAP_HASH = "29b4a931c1e8c012e7c3e7e18920cb3e4a5e187c61d1616d4b58e59d4fe2529e"
-NAME = "NW-A55-Stock-Statistics-Summary-r11"
+NAME = "NW-A55-Stock-Statistics-Summary-r12"
 DATA_FILES = ("StatsPage.qml", "StatsButton.qml", "StatsGlyph.qml", "StatsTile.qml",
               "StatsWheel.qml", "Stats.js", "StatsWorker.js")
 
@@ -41,6 +41,7 @@ def main():
     parser.add_argument("makensis", type=Path)
     parser.add_argument("output", type=Path, help="Empty local staging directory")
     parser.add_argument("--scrobbler", type=Path, required=True, help="Updated Linux ARM Scrobbler binary")
+    parser.add_argument("--wrapped", action="store_true", help="Include the annual recap and playlist export")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -49,7 +50,9 @@ def main():
 
     reference = args.audit / "native-package"
     stock = (args.audit / "system/vendor/sony/bin/HgrmMediaPlayerApp").read_bytes()
-    runtime, chunks = build(stock)
+    runtime_path = RUNTIME.replace("-v12", "-w12") if args.wrapped else RUNTIME
+    runtime, chunks = build(stock, runtime_path)
+    name_prefix = NAME.replace("Summary", "Wrapped") if args.wrapped else NAME
     cover = args.coverindex.read_bytes()
     if cover[:6] != b"\x7fELF\x01\x01" or struct.unpack_from("<H", cover, 18)[0] != 40:
         raise ValueError("Cover index executable is not 32-bit ARM ELF")
@@ -60,6 +63,18 @@ def main():
     if sha256(bootstrap.read_bytes()) != BOOTSTRAP_HASH:
         raise ValueError("Existing updater bootstrap failed its checksum")
     files = {name: (SOURCE / name).read_bytes() for name in DATA_FILES}
+    if args.wrapped:
+        page = files["StatsPage.qml"].decode().replace("walkman-stats-v12", "walkman-stats-w12")
+        files["StatsPage.qml"] = substitute(page, "wrappedEnabled: false", "wrappedEnabled: true").encode()
+        files["StatsWrapped.qml"] = (SOURCE / "StatsWrapped.qml").read_bytes()
+    data_names = " ".join(files)
+
+    def edition(text):
+        return (text.replace("walkman-stats-v12", Path(runtime_path).name)
+                .replace("@DATA_FILES@", data_names)
+                .replace("@COVER_OPTIONS@", "--wrapped" if args.wrapped else "")
+                .replace("@EDITION@", "Wrapped" if args.wrapped else "Summary"))
+
     files["coverindex"] = cover
     verify = " &&\n    ".join(
         'sha_matches "$1/' + name + '" ' + sha256(data)
@@ -72,15 +87,15 @@ def main():
             text = text.replace("@" + name.upper() + "_OFFSET@", str(offset))
         if any(placeholder in text for placeholder in ("@VERIFY_PAYLOAD@", "@CONTENTS_OFFSET@", "@LIBRARY_OFFSET@")):
             raise ValueError(f"Unresolved template placeholder: {template}")
-        files[template] = text.encode("utf-8")
+        files[template] = edition(text).encode("utf-8")
     files["scrobbler"] = scrobbler
     for name, (_, chunk, _) in chunks.items():
         files[name + ".block"] = chunk
-    files["product_info"] = b"NW-A55 stock 1.02 Statistics Summary revision 11\n"
+    files["product_info"] = (name_prefix + "\n").encode()
     tarball(out / "userdata.tar.gz", files)
     tarball(out / "userdata.uninstaller.tar.gz", {
-        "run.sh": (SOURCE / "uninstall.sh").read_text(encoding="utf-8").encode("utf-8"),
-        "product_info": b"NW-A55 Statistics Summary revision 11 removal\n",
+        "run.sh": edition((SOURCE / "uninstall.sh").read_text(encoding="utf-8")).encode("utf-8"),
+        "product_info": (name_prefix + " removal\n").encode(),
     })
 
     windows = out / "windows"
@@ -88,8 +103,8 @@ def main():
     subprocess.run(["node", str(SOURCE / "build_updater.cjs"), str(reference.resolve()), str(out)], check=True)
     for name in ("script.nsh", "LICENSE.txt", "dvdfunc.nsh", "explorer.bmp", "device.bmp", "scsitool-nwz-v27.exe"):
         shutil.copyfile(reference / "windows" / name, windows / name)
-    exe = NAME + ".exe"
-    subprocess.run([str(args.makensis), "/V2", "/DAPPNAME=" + NAME, "/DOUTFILE=" + exe, "script.nsh"],
+    exe = name_prefix + ".exe"
+    subprocess.run([str(args.makensis), "/V2", "/DAPPNAME=" + name_prefix, "/DOUTFILE=" + exe, "script.nsh"],
                    cwd=windows, check=True)
     deliverables = {
         exe: (windows / exe).read_bytes(),
@@ -99,7 +114,7 @@ def main():
     deliverables["SHA256SUMS.txt"] = "".join(
         sha256(data) + "  " + name + "\n" for name, data in deliverables.items()
     ).encode("ascii")
-    with zipfile.ZipFile(out / (NAME + ".zip"), "w", zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(out / (name_prefix + ".zip"), "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in deliverables.items():
             archive.writestr(name, data)
         if archive.testzip() is not None:

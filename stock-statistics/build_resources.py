@@ -6,7 +6,7 @@ import struct
 import zlib
 
 STOCK_HASH = "060113187ae47c839af6b2388d286bae46f411ffe8721f15a48424cf204725dc"
-RUNTIME = "/system/vendor/unknown321/walkman-stats-v11"
+RUNTIME = "/system/vendor/unknown321/walkman-stats-v12"
 CONTENTS_AT = 6501641
 LIBRARY_AT = 6258049
 
@@ -25,7 +25,7 @@ def compact(text):
     )
 
 
-def patch_contents(text):
+def patch_contents(text, runtime):
     text = substitute(text, "id: root", """id: root
         onVisibleChanged: if (!visible) statistics.active = false
         function showStatistics() {
@@ -61,7 +61,7 @@ def patch_contents(text):
             target: statistics.item
             ignoreUnknownSignals: true
             onBackRequested: statistics.active = false
-        }""" % RUNTIME)
+        }""" % runtime)
     text = substitute(text, "id: libraryIcon", """id: libraryIcon
         enabled: !statistics.active
         statisticsEnabled: true
@@ -70,7 +70,7 @@ def patch_contents(text):
                       "enabled: !libraryIcon.iconAnimation && !statistics.active")
 
 
-def patch_library(text):
+def patch_library(text, runtime):
     text = substitute(text, "id: base\n", """id: base
     property bool statisticsEnabled: false
     readonly property int stockPageCount: Math.ceil(p.iconCount / iconCountPerPage)
@@ -90,7 +90,7 @@ def patch_library(text):
             item.clicked.connect(base.statisticsClicked)
         }
     }
-""" % RUNTIME)
+""" % runtime)
     text = substitute(text, "Math.ceil(p.iconCount / iconCountPerPage)\n\n    /** type:int library icon grid",
                       "Math.ceil((p.iconCount + (statisticsEnabled && p.is_loaded && list ? 1 : 0)) / iconCountPerPage)\n\n    /** type:int library icon grid")
     text = substitute(text, "p.is_loaded === true && base.list.count() !== 0",
@@ -103,7 +103,7 @@ def patch_library(text):
     return text
 
 
-def build(stock):
+def build(stock, runtime=RUNTIME):
     if hashlib.sha256(stock).hexdigest() != STOCK_HASH:
         raise ValueError("Sony executable differs from the NW-A55 1.02 reference")
     result = bytearray(stock)
@@ -117,7 +117,7 @@ def build(stock):
             raise ValueError(f"Unexpected {name} resource size")
         original = stock[offset + 4:offset + 4 + size]
         source = zlib.decompress(original[4:]) if compressed else original
-        modified = compact(patch(source.decode("utf-8").replace("\r\n", "\n"))).encode("utf-8")
+        modified = compact(patch(source.decode("utf-8").replace("\r\n", "\n"), runtime)).encode("utf-8")
         record = struct.pack(">I", len(modified)) + zlib.compress(modified, 9) if compressed else modified
         if len(record) > size:
             raise ValueError(f"{name} resource needs {len(record)} bytes, slot has {size}")

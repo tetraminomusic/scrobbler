@@ -1,6 +1,6 @@
 #!/bin/sh
 BB=/xbin/busybox
-payload=/system/vendor/unknown321/walkman-stats-v11
+payload=/system/vendor/unknown321/walkman-stats-v12
 stock=/system/vendor/sony/bin/HgrmMediaPlayerApp
 hook='    exec /bin/sh /init.walkman-stats.sh'
 sha_matches() {
@@ -12,7 +12,7 @@ verify_payload() {
     @VERIFY_PAYLOAD@
 }
 
-data_files='StatsPage.qml StatsButton.qml StatsGlyph.qml StatsTile.qml StatsWheel.qml Stats.js StatsWorker.js'
+data_files='@DATA_FILES@'
 
 fail() { printf '%s\n' "Walkman Stats: $*" >&2; exit 1; }
 log() { printf '%s\n' "Walkman Stats: $*"; }

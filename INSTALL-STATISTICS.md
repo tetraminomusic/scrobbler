@@ -19,7 +19,7 @@ Skip this step if you already have Scrobbler or an earlier release of Native Sta
 
 ## 2. Install or update Native Statistics
 
-1. Download the ZIP from **Assets** and extract it to a folder on your PC. The ZIP contains the Windows installer, a short guide, checksums and a recovery marker. [Latest Native Statistics release](https://github.com/tetraminomusic/scrobbler/releases/latest)
+1. In **Assets**, choose **Summary** for the standard charts or **Wrapped** for the same charts plus a year in review and playlist export. Extract one ZIP to your PC. Each includes the installer, a short guide, checksums and a recovery marker. [Download the installers](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r12)
 2. Connect the player in **USB Mass Storage** mode. In File Explorer, identify the internal **WALKMAN** volume by its label and `MUSIC` folder. The microSD may be listed as another drive. [Sony USB Mass Storage guide](https://helpguide.sony.net/dmp/nwa50/v1/en/contents/TP0002342924.html)
 3. Run the extracted `.exe`. Accept the installer license, choose **Install**, then click **Next** through the backup reminder and connection screens.
 4. On the review screen, verify the displayed drive letter and **WALKMAN** label. Proceed when the installer shows the internal drive.
@@ -27,12 +27,14 @@ Skip this step if you already have Scrobbler or an earlier release of Native Sta
 
 For an existing Statistics installation, follow step 2 directly and choose **Install** to update in place. If the installer reports a pending update file, use the troubleshooting section before retrying.
 
+You can switch editions with the same procedure. The most recently installed edition opens from the library tile. Both read the same listening history.
+
 ### Optional download verification
 
 Run this in PowerShell from the extracted folder. Compare the displayed hash with the line in `SHA256SUMS.txt` for the installer.
 
 ```powershell
-Get-FileHash -LiteralPath '.\NW-A55-Stock-Statistics-Summary-r11.exe' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\NW-A55-Stock-Statistics-Summary-r12.exe' -Algorithm SHA256
 ```
 
 ## 3. Check that it works
@@ -41,6 +43,7 @@ Get-FileHash -LiteralPath '.\NW-A55-Stock-Statistics-Summary-r11.exe' -Algorithm
 2. Select **Всё** (All time) to check existing history. Use **Неделя**, **Месяц**, **Год** or **Даты** for week, month, year or a custom range.
 3. For a fresh install, play a song for at least half its duration. Reopen Statistics and look for the entry under **Треки** (Tracks). You can also reconnect in USB Mass Storage mode and open `.scrobbler.log` next to `MUSIC`. A row marked `L` adds one play.
 4. Try an album from microSD after the Walkman has finished scanning the card. Artwork loads for visible rows after scrolling stops. A music-note icon appears where artwork is unavailable.
+5. In **Wrapped**, tap **Итоги года**, select a year and tap **Применить**. To create playlists, tap **Сохранить плейлист топ-25**. Wait for the per-drive counts, then check **Playlists** after the next library scan. You can also find the generated `Walkman Wrapped YYYY - … .m3u` files in each drive’s `MUSIC` folder over USB.
 
 The duration displayed in Statistics is the sum of the **full track lengths** for counted plays. It can differ from the time the music actually played.
 

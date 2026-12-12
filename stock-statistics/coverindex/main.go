@@ -72,19 +72,20 @@ func played(path string) (map[tags]int, error) {
 	}
 	defer f.Close()
 	wanted := make(map[tags]int)
+	keys := make(map[string]tags)
 	scanner := bufio.NewScanner(io.LimitReader(f, 8<<20))
 	for scanner.Scan() {
-		row := strings.SplitN(scanner.Text(), "\t", 8)
-		if len(row) < 7 || row[5] != "L" || row[2] == "" {
+		prefix, _, _, ok := listenedFields(scanner.Bytes())
+		if !ok {
 			continue
 		}
-		if row[0] == "" {
-			row[0] = "Unknown Artist"
+		key, known := keys[string(prefix)]
+		if !known {
+			raw := string(prefix)
+			key = diaryTags(raw, "Unknown Artist")
+			keys[raw] = key
 		}
-		if row[1] == "" {
-			row[1] = "Без альбома"
-		}
-		wanted[tags{row[0], row[1], row[2]}]++
+		wanted[key]++
 		if len(wanted) >= maxTracks {
 			break
 		}
@@ -93,6 +94,9 @@ func played(path string) (map[tags]int, error) {
 }
 
 func lookup(ctx context.Context, database string, wanted map[tags]int) (map[tags]source, error) {
+	if len(wanted) == 0 {
+		return nil, nil
+	}
 	dbPath := filepath.ToSlash(database)
 	if filepath.VolumeName(database) != "" && !strings.HasPrefix(dbPath, "/") {
 		dbPath = "/" + dbPath
@@ -135,6 +139,9 @@ func lookup(ctx context.Context, database string, wanted map[tags]int) (map[tags
 		}
 		if wanted[key] > 0 && found[key].ID == 0 {
 			found[key] = s
+			if len(found) == len(wanted) {
+				break
+			}
 		}
 	}
 	return found, rows.Err()
