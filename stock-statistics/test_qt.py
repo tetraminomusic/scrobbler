@@ -138,8 +138,9 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
     for name in (*DATA_FILES, "StatsWrapped.qml"):
         shutil.copyfile(SOURCE / name, root / name)
     original = (root / "Extras.qml").read_text(encoding="utf-8")
-    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v19/clock/", module + "clock/")
+    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v20/clock/", module + "clock/")
         .replace("file:///contents/.walkman-clock-mode", module + "clock/preference")
+        .replace("file:///contents/cassette-skins/", module + "cassette-skins/")
         .replace("file:///proc/uptime", module + "uptime")
         .replace("function currentTime() { return new Date(); }",
                  "property real testTime: -1\n    function currentTime() { return testTime < 0 ? new Date() : new Date(testTime); }"),
@@ -148,6 +149,24 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
     (root / "clock/current").write_text("off-center")
     (root / "clock/preference").write_text("off-center")
     (root / "uptime").write_text("120.00 30.00")
+    skin = root / "cassette-skins/custom-1"
+    skin.mkdir(parents=True)
+    tape_image = QImage(800, 480, QImage.Format_RGB32)
+    tape_image.fill(0x224466)
+    assert tape_image.save(str(skin / "tape.jpg"))
+    reel_atlas = QImage(40, 20, QImage.Format_RGB32)
+    reel_atlas.fill(0x336699)
+    for x in range(20,40):
+        for y in range(20):
+            reel_atlas.setPixel(x,y,0xff884400)
+    assert reel_atlas.save(str(skin / "reels.jpg"))
+    (skin / "skin.json").write_text(json.dumps({
+        "version": 1, "frameCount": 2, "columns": 2, "frameWidth": 20, "frameHeight": 20,
+        "reelX": 134, "reelY": 160, "reelWidth": 300, "reelHeight": 150, "delayMS": 60,
+        "titleWidth": 600, "textColor": "#ffffff", "durationFormat": "%1$02d:%2$02d",
+        "artist": {"x":83,"y":82,"format":"$ARTIST"}, "title":{"x":83,"y":117,"format":"$TITLE"},
+        "album":{"x":-1,"y":-1,"format":"$ALBUM"},
+    }))
     (root / "clock/center").touch()
     (root / "clock/off-center").touch()
     (root / "clock/right").touch()
@@ -213,8 +232,8 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
         qml = qml.replace("wrappedEnabled: false", "wrappedEnabled: true")
     (root / "StatsPage.qml").write_text(
         qml.replace("file:///contents/.scrobbler.log", module + "history.log")
-           .replace("file:///tmp/walkman-stats-v19/index.json", module + "covers.json")
-           .replace("file:///tmp/walkman-stats-v19/request", module + "request"), encoding="utf-8")
+           .replace("file:///tmp/walkman-stats-v20/index.json", module + "covers.json")
+           .replace("file:///tmp/walkman-stats-v20/request", module + "request"), encoding="utf-8")
 
     stubs = {
         "ScreenBase": 'Item { clip: true }',
@@ -894,7 +913,14 @@ Rectangle {
     cassette = visible_item(screen, "walkmanCassetteScreen")
     assert cassette is not None and not cassette.property("revealed")
     wait_until(lambda: cassette.property("revealed"), "Cassette idle switch failed", 7500)
-    reel = next((item for item in scene_items(cassette) if item.objectName() == "walkmanCassetteReel" and item.isVisible()), None)
+    stage = next(item for item in scene_items(screen) if item.objectName() == "walkmanCassetteStage" and item.isVisible())
+    assert stage.rotation() == 90 and stage.scale() == 1, "Cassette is not rotated at native size"
+    first, last = stage.mapToScene(QPointF()), stage.mapToScene(QPointF(800, 480))
+    assert abs(first.x()-480) < 1 and abs(first.y()) < 1 and abs(last.x()) < 1 and abs(last.y()-800) < 1
+    reels = [item for item in scene_items(stage) if item.objectName() == "walkmanCassetteReel" and item.isVisible()]
+    assert len(reels) == 2
+    assert abs(reels[0].mapToScene(QPointF()).y()-reels[1].mapToScene(QPointF()).y()) > 200
+    reel = reels[0]
     assert reel is not None
     angle = reel.rotation()
     QTest.qWait(260)
@@ -910,10 +936,30 @@ Rectangle {
     assert reel.rotation() == angle, "Reel animation continued while paused"
     screen.setTape("tape-charcoal")
     assert cassette.property("style") == "tape-charcoal"
+    screen.setTape("tape-custom-1")
+    loader = next(item for item in scene_items(stage) if item.objectName() == "walkmanWampyTapeLoader")
+    wait_until(lambda: loader.property("ready"), "Wampy atlas did not load")
+    imported = loader.property("item")
+    assert imported.property("ready")
+    screen.setProperty("playing", True)
+    before = imported.property("frameIndex")
+    wait_until(lambda: before != imported.property("frameIndex"), "Imported atlas stopped animating")
+    screen.setProperty("playing", False)
+    QTest.qWait(90)
+    before = imported.property("frameIndex")
+    QTest.qWait(200)
+    assert imported.property("frameIndex") == before
+    screen.setTape("tape-custom-2")
+    wait_until(lambda: not loader.property("ready"), "Missing skin did not fall back")
     click(view, 240, 260)
     assert not cassette.property("revealed"), "Cassette tap did not return to normal playback"
+    screen.setTape("tape-silver")
+    screen.setProperty("playing", True)
+    wait_until(lambda: cassette.property("revealed"), "Cassette did not return after resuming playback", 7500)
     screen.setTape("tape-off")
     wait_until(lambda: visible_item(screen, "walkmanCassetteScreen") is None, "Cassette retained after disabling")
-    print("Cassette: stock playback resource, inactive default, idle, rotation, pause, skin and return passed")
+    wait_until(lambda: not any(item.objectName() == "walkmanCassetteOverlay" for item in scene_items(screen)),
+               "Full-screen cassette overlay survived unloading")
+    print("Cassette: native 90-degree rotation, full-screen overlay, imported atlas, fallback, paused animation and return passed")
     print("Qt: native navigation, modal stacking, long and short lists, both edge flashes, separator, centered year passed")
     print("Qt: built-in library tap, statistics tile, top chrome geometry, cover lookup, category swipe, date wheel, year and L duration passed")

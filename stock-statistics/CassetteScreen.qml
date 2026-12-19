@@ -5,6 +5,14 @@ Item {
     id: view
     objectName: "walkmanCassetteScreen"
     property var owner
+    readonly property bool customSkin: style.indexOf("tape-custom-") === 0
+    readonly property var surface: displaySurface(owner)
+    function displaySurface(item) {
+        if (!item) return view;
+        var root = item;
+        while (root.parent && root.parent.parent) root = root.parent;
+        return root.width === 480 && root.height === 800 ? root : view;
+    }
     property bool revealed: false
     property real reelAngle: 0
     readonly property bool playing: Addons.Extras.playbackPlaying
@@ -26,10 +34,16 @@ Item {
     onVisibleChanged: restartIdle()
     onOwnerChanged: restartIdle()
     Component.onCompleted: restartIdle()
+    Component.onDestruction: {
+        if (overlay) {
+            overlay.visible = false;
+            overlay.parent = view;
+        }
+    }
     Timer { id: idle; interval: 6000; onTriggered: if (view.playing && view.awake && view.visible) view.revealed = true }
     Timer {
         interval: 55; repeat: true
-        running: view.revealed && view.visible && view.awake && view.playing
+        running: view.revealed && view.visible && view.awake && view.playing && !imported.ready
         onTriggered: view.reelAngle = (view.reelAngle + 15) % 360
     }
     Connections {
@@ -42,31 +56,60 @@ Item {
         target: Addons.Extras
         onPlaybackInteraction: view.restartIdle()
     }
+    Connections {
+        target: typeof screenController !== "undefined" ? screenController : null
+        ignoreUnknownSignals: true
+        onUpdateScreen: if (screenController.screenID !== "sid_0201_player") {
+            view.revealed = false; idle.stop();
+        }
+    }
 
     Rectangle {
         id: overlay
+        objectName: "walkmanCassetteOverlay"
+        parent: view.revealed && view.visible && view.awake ? view.surface : view
         anchors.fill: parent
-        visible: view.revealed
+        z: 30
+        visible: view.revealed && view.visible && view.awake
         color: "#090909"
         property color shell: view.style === "tape-charcoal" ? "#3b3d41" : view.style === "tape-amber" ? "#b67c39" : "#b9bec4"
         property color edge: view.style === "tape-charcoal" ? "#82868e" : "#dedede"
         property color label: view.style === "tape-amber" ? "#f2dfae" : view.style === "tape-charcoal" ? "#cdcfcf" : "#e5e6e5"
-        Text {
-            anchors.top: parent.top; anchors.topMargin: 30; anchors.horizontalCenter: parent.horizontalCenter
-            text: "CASSETTE"; color: "#9c9c9c"; font.pixelSize: 17; font.letterSpacing: 4
-        }
+        Item {
+            id: stage
+            objectName: "walkmanCassetteStage"
+            width: 800; height: 480
+            anchors.centerIn: parent
+            rotation: 90
+            scale: Math.min(overlay.width / height, overlay.height / width)
+            Loader {
+                id: imported
+                objectName: "walkmanWampyTapeLoader"
+                anchors.fill: parent
+                active: view.customSkin && overlay.visible
+                readonly property bool ready: status === Loader.Ready && item && item.ready
+                source: "WampyTape.qml"
+                onLoaded: {
+                    item.directory = Qt.binding(function() { return Addons.Extras.tapeDirectory + "custom-" + view.style.slice(-1) + "/" });
+                    item.tags = Qt.binding(function() { return view.tags });
+                    item.playing = Qt.binding(function() { return view.playing && view.awake && overlay.visible });
+                    item.duration = Qt.binding(function() { return view.owner ? view.owner.total_playback_time : 0 });
+                }
+            }
         Rectangle {
             id: tape
-            width: Math.min(parent.width - 30, 440); height: width * 0.63
+            objectName: "walkmanOriginalTape"
+            visible: !imported.ready
+            width: 744; height: 456
             anchors.centerIn: parent
             radius: 11; color: overlay.shell; border.color: overlay.edge; border.width: 2; antialiasing: true
             Rectangle {
                 x: 19; y: 17; width: parent.width - 38; height: parent.height * 0.36
                 color: overlay.label; radius: 4
                 Rectangle { anchors.bottom: parent.bottom; height: 7; width: parent.width; color: view.style === "tape-amber" ? "#944e29" : "#44494b" }
-                Text { x: 12; y: 8; width: parent.width - 73; elide: Text.ElideRight; textFormat: Text.PlainText; text: view.tags.artist_name || ""; color: "#333536"; font.pixelSize: 17 }
-                Text { x: 12; y: 35; width: parent.width - 34; elide: Text.ElideRight; textFormat: Text.PlainText; text: view.tags.play_title || ""; color: "#151718"; font.pixelSize: 24; font.weight: Font.DemiBold }
-                Text { anchors.right: parent.right; anchors.rightMargin: 10; y: 7; text: "A"; color: "#444444"; font.pixelSize: 20; font.weight: Font.Bold }
+                Text { x: 12; y: 8; width: parent.width - 73; elide: Text.ElideRight; textFormat: Text.PlainText; text: view.tags.artist_name || ""; color: "#333536"; font.pixelSize: 27 }
+                Text { x: 12; y: 49; width: parent.width - 34; elide: Text.ElideRight; textFormat: Text.PlainText; text: view.tags.play_title || ""; color: "#151718"; font.pixelSize: 35; font.weight: Font.DemiBold }
+                Text { anchors.right: parent.right; anchors.rightMargin: 10; y: 7; text: "A"; color: "#444444"; font.pixelSize: 31; font.weight: Font.Bold }
             }
             Rectangle {
                 id: window
@@ -124,14 +167,11 @@ Item {
                 }
             }
         }
-        Column {
-            anchors { top: tape.bottom; topMargin: 24; left: parent.left; right: parent.right; margins: 16 }
-            spacing: 12
-            Rectangle {
-                width: parent.width; height: 3; color: "#444444"
-                Rectangle { width: parent.width * view.progress; height: 3; color: overlay.shell }
+            Text {
+                anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter
+                visible: view.customSkin && !imported.ready
+                text: "Скин Wampy недоступен"; color: "#cccccc"; font.pixelSize: 18
             }
-            Text { width: parent.width; text: "Коснитесь экрана для возврата"; horizontalAlignment: Text.AlignHCenter; color: "#a4a4a4"; font.pixelSize: 18 }
         }
         MouseArea { anchors.fill: parent; onClicked: view.restartIdle() }
     }

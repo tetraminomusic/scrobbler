@@ -41,7 +41,7 @@ func TestTapePreference(t *testing.T) {
 	if err := initTape(clock, pref); err != nil {
 		t.Fatal(err)
 	}
-	if err := setTapeMode(clock, pref, "tape-charcoal"); err != nil {
+	if err := setTapeMode(clock, pref, "tape-custom-3"); err != nil {
 		t.Fatal(err)
 	}
 	if err := setTapeMode(clock, pref, "../bad"); err == nil {
@@ -51,7 +51,7 @@ func TestTapePreference(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{pref, filepath.Join(clock, "tape-current")} {
-		if data, err := os.ReadFile(path); err != nil || string(data) != "tape-charcoal" {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "tape-custom-3" {
 			t.Fatalf("%q: %v", data, err)
 		}
 	}

@@ -33,8 +33,15 @@ func initClock(directory, preference string) error {
 }
 
 func validTapeMode(mode string) bool {
-	return mode == "tape-off" || mode == "tape-silver" || mode == "tape-charcoal" || mode == "tape-amber"
+	for _, candidate := range tapeModes {
+		if candidate == mode {
+			return true
+		}
+	}
+	return false
 }
+
+var tapeModes = [...]string{"tape-off", "tape-silver", "tape-charcoal", "tape-amber", "tape-custom-1", "tape-custom-2", "tape-custom-3"}
 
 func initTape(directory, preference string) error {
 	mode := "tape-off"
@@ -43,7 +50,7 @@ func initTape(directory, preference string) error {
 			mode = strings.TrimSpace(string(data))
 		}
 	}
-	for _, name := range []string{"tape-off", "tape-silver", "tape-charcoal", "tape-amber"} {
+	for _, name := range tapeModes {
 		if err := writeAtomic(filepath.Join(directory, name), nil); err != nil {
 			return err
 		}

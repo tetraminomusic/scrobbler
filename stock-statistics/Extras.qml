@@ -12,7 +12,7 @@ QtObject {
     property string saveError: ""
     readonly property bool clockEnabled: clockMode === "right" || clockMode === "center"
     readonly property bool clockCentered: clockMode === "center" || clockMode === "off-center"
-    property string clockDirectory: Qt.resolvedUrl("file:///tmp/walkman-stats-v19/clock/")
+    property string clockDirectory: Qt.resolvedUrl("file:///tmp/walkman-stats-v20/clock/")
     property string clockPreference: "file:///contents/.walkman-clock-mode"
     property string clockText: ""
     property real dayStamp: new Date().setUTCHours(0, 0, 0, 0)
@@ -34,8 +34,9 @@ QtObject {
     property int tapeGeneration: 0
     property int tapeAttempts: 0
     property string tapePreference: "file:///contents/.walkman-cassette-mode"
-    readonly property var tapeModes: ["tape-off", "tape-silver", "tape-charcoal", "tape-amber"]
-    readonly property string tapeName: ["Выключено", "Серебро", "Графит", "Янтарь"][Math.max(0, tapeModes.indexOf(tapeMode))]
+    property string tapeDirectory: "file:///contents/cassette-skins/"
+    readonly property var tapeModes: ["tape-off", "tape-silver", "tape-charcoal", "tape-amber", "tape-custom-1", "tape-custom-2", "tape-custom-3"]
+    readonly property string tapeName: ["Выключено", "Серебро", "Графит", "Янтарь", "Wampy 1", "Wampy 2", "Wampy 3"][Math.max(0, tapeModes.indexOf(tapeMode))]
     property bool playbackPlaying: false
     signal playbackInteraction()
     readonly property bool applicationAwake: Qt.application.state === undefined ||
