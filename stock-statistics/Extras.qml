@@ -12,7 +12,7 @@ QtObject {
     property string saveError: ""
     readonly property bool clockEnabled: clockMode === "right" || clockMode === "center"
     readonly property bool clockCentered: clockMode === "center" || clockMode === "off-center"
-    property string clockDirectory: Qt.resolvedUrl("file:///tmp/walkman-stats-v17/clock/")
+    property string clockDirectory: Qt.resolvedUrl("file:///tmp/walkman-stats-v18/clock/")
     property string clockPreference: "file:///contents/.walkman-clock-mode"
     property string clockText: ""
     property real dayStamp: new Date().setUTCHours(0, 0, 0, 0)
@@ -21,7 +21,11 @@ QtObject {
     property int timerViews: 0
     property real deadline: 0
     property int sleepMinutes: 30
-    readonly property bool sleepActive: deadline > 0
+    property bool sleepActive: false
+    property int sleepGeneration: 0
+    property real uptimeDeadline: -1
+    property bool uptimeReading: false
+    property string uptimeSource: "file:///proc/uptime"
     property int remaining: 0
     property bool pausePending: false
     readonly property bool applicationAwake: Qt.application.state === undefined ||
@@ -98,18 +102,29 @@ QtObject {
 
     function startSleep(minutes) {
         if (minutes < 1 || minutes > 1439 || Math.floor(minutes) !== minutes) return;
+        sleepGeneration++;
         sleep.stop();
+        uptimeDeadline = -1;
+        uptimeReading = false;
         sleepMinutes = minutes;
         remaining = minutes;
         pausePending = false;
         deadline = currentTime().getTime() + minutes * 60000;
         sleep.interval = minutes * 60000;
         sleep.start();
+        sleepProgress.restart();
+        sleepActive = true;
+        checkSleep(true);
         updateClock();
     }
 
     function cancelSleep() {
+        sleepGeneration++;
         sleep.stop();
+        sleepProgress.stop();
+        sleepActive = false;
+        uptimeDeadline = -1;
+        uptimeReading = false;
         deadline = 0;
         remaining = 0;
         pausePending = false;
@@ -117,9 +132,7 @@ QtObject {
 
     function expire() {
         if (!sleepActive) return;
-        sleep.stop();
-        deadline = 0;
-        remaining = 0;
+        cancelSleep();
         pausePending = true;
         pauseRequested();
         pausePending = false;
@@ -134,6 +147,24 @@ QtObject {
     function pad(value) { return ("0" + value).slice(-2); }
     function currentTime() { return new Date(); }
 
+    function checkSleep(force) {
+        if (!sleepActive || uptimeReading || (!force && timerViews === 0)) return;
+        var generation = sleepGeneration;
+        uptimeReading = true;
+        readFile(uptimeSource, function(value) {
+            if (generation !== sleepGeneration || !sleepActive) return;
+            uptimeReading = false;
+            var uptime = Number(value.split(/\s+/)[0]) * 1000;
+            if (!value || !isFinite(uptime) || uptime <= 0) return;
+            if (uptimeDeadline < 0) uptimeDeadline = uptime + sleepMinutes * 60000;
+            var left = uptimeDeadline - uptime;
+            if (left <= 0) { expire(); return; }
+            remaining = Math.ceil(left / 60000);
+            var stop = currentTime().getTime() + left;
+            if (Math.floor(deadline / 60000) !== Math.floor(stop / 60000)) deadline = stop;
+        });
+    }
+
     function updateClock(reschedule) {
         // Read the Walkman's real-time clock on every synchronization. Only
         // changes to the displayed minute or day trigger QML bindings.
@@ -146,13 +177,7 @@ QtObject {
             var day = now.setUTCHours(0, 0, 0, 0);
             if (dayStamp !== day) dayStamp = day;
         }
-        if (sleepActive) {
-            if (time >= deadline) expire();
-            else if (timerViews > 0) {
-                var left = Math.ceil((deadline - time) / 60000);
-                if (remaining !== left) remaining = left;
-            }
-        }
+        if (sleepActive) checkSleep(false);
         // A short, shared guard also recovers when the display was suspended
         // without an application-state notification. Never poll inactive UI.
         if (needsUiClock) {
@@ -169,14 +194,21 @@ QtObject {
     property Connections lifecycle: Connections {
         target: Qt.application
         ignoreUnknownSignals: true
-        onActiveChanged: if (Qt.application.active) extras.updateClock()
-        onStateChanged: if (extras.applicationAwake) extras.updateClock()
+        onActiveChanged: if (Qt.application.active) { extras.updateClock(); extras.checkSleep(true); }
+        onStateChanged: if (extras.applicationAwake) { extras.updateClock(); extras.checkSleep(true); }
     }
     property Timer retry: Timer { interval: Math.min(2000, 200 * (1 + extras.clockAttempts)); onTriggered: extras.requestMode(extras.modeRequest) }
     property Timer restoreRetry: Timer { interval: 500 * (1 + extras.restoreAttempts); onTriggered: extras.restoreMode() }
     property Timer acknowledge: Timer { interval: 200; onTriggered: extras.readMode(extras.modeRequest) }
     property Timer minute: Timer { onTriggered: extras.updateClock(true) }
     property Timer sleep: Timer { onTriggered: extras.expire() }
+    property Timer sleepProgress: Timer {
+        interval: 60000; repeat: true
+        onTriggered: {
+            if (extras.uptimeDeadline < 0 && extras.remaining > 1) extras.remaining--;
+            extras.checkSleep(true);
+        }
+    }
     Component.onCompleted: {
         restoreMode();
         updateClock();

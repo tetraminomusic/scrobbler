@@ -13,7 +13,7 @@ from build_resources import RUNTIME, build
 package, audit = map(Path, sys.argv[1:3])
 reference = audit / "system/vendor/sony/bin/HgrmMediaPlayerApp"
 stock = reference.read_bytes()
-runtime = RUNTIME.replace("-v17", "-w17") if "--wrapped" in sys.argv else RUNTIME
+runtime = RUNTIME.replace("-v18", "-w18") if "--wrapped" in sys.argv else RUNTIME
 expected, _ = build(stock, runtime)
 
 with tempfile.TemporaryDirectory(prefix="walkman-summary-install-") as directory:
@@ -58,7 +58,7 @@ esac
     hook = "    exec /bin/sh /init.walkman-stats.sh\n"
     init = ramdisk / "init.rc"
     init.write_text(original_init.replace("    class_start hagoromo\n", hook + "    class_start hagoromo\n"))
-    prior = vendor / "walkman-stats-w16"
+    prior = vendor / "walkman-stats-w17"
     prior.mkdir()
     (prior / "StatsPage.qml").write_text("prior summary")
     boot = ramdisk / "init.walkman-stats.sh"

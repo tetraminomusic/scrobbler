@@ -119,9 +119,13 @@ func Start() error {
 	go logreader.Read(b, logEntries, logreader.BufRead, errCh)
 	go func() {
 		defer close(stop)
+		traceInfo, traceErr := os.Stat(outputTracePath)
+		traceEnabled := traceErr == nil && traceInfo.Mode().IsRegular()
 		for line := range logEntries {
-			if event := outputTraceEvent(line); event != "" {
-				recordOutputTrace(outputTracePath, event, time.Now())
+			if traceEnabled {
+				if event := outputTraceEvent(line); event != "" {
+					recordOutputTrace(outputTracePath, event, time.Now())
+				}
 			}
 			if eventTracePath != "" {
 				tracePlaybackLine(line)

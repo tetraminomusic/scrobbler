@@ -26,6 +26,7 @@ assert.equal(worker.totals(tagged,daily,"","","tracks",-1).seconds,360);
 assert.equal(worker.totals(tagged,daily,"","","tracks",1).seconds,100);
 assert.equal(worker.totals(tagged,daily,"","","tracks",2).seconds,120);
 assert.equal(worker.totals(tagged,daily,"","","tracks",0).seconds,140);
+assert.deepEqual(Array.from(tagged.routes), [1,1,1]);
 const fallback = vm.createContext({WorkerScript: {}, Float64Array: undefined, Uint32Array: undefined, Uint8Array: undefined});
 vm.runInContext(fs.readFileSync(__dirname + "/StatsWorker.js", "utf8"), fallback);
 const fallbackHistory = fallback.parse(boundaryRows.join("\n"));
@@ -83,4 +84,7 @@ check(entries.join("\n"));
 [entries[19],entries[1300]]=[entries[1300],entries[19]];
 check(entries.join("\n"));
 console.log("Worker totals agree with the reference for sorted and unordered logs, all filters, and range boundaries.");
-if (process.argv[2]) console.log("Archived diary:",check(fs.readFileSync(process.argv[2],"utf8")),"counted plays verified.");
+if (process.argv[2]) {
+    const raw = fs.readFileSync(process.argv[2],"utf8");
+    console.log("Archived diary:",check(raw),"counted plays verified. Routes:",Array.from(worker.parse(raw).routes));
+}

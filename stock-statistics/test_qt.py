@@ -137,14 +137,16 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
     for name in (*DATA_FILES, "StatsWrapped.qml"):
         shutil.copyfile(SOURCE / name, root / name)
     original = (root / "Extras.qml").read_text(encoding="utf-8")
-    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v17/clock/", module + "clock/")
+    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v18/clock/", module + "clock/")
         .replace("file:///contents/.walkman-clock-mode", module + "clock/preference")
+        .replace("file:///proc/uptime", module + "uptime")
         .replace("function currentTime() { return new Date(); }",
                  "property real testTime: -1\n    function currentTime() { return testTime < 0 ? new Date() : new Date(testTime); }"),
         encoding="utf-8")
     (root / "clock").mkdir()
     (root / "clock/current").write_text("off-center")
     (root / "clock/preference").write_text("off-center")
+    (root / "uptime").write_text("120.00 30.00")
     (root / "clock/center").touch()
     (root / "clock/off-center").touch()
     (root / "clock/right").touch()
@@ -206,8 +208,8 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
         qml = qml.replace("wrappedEnabled: false", "wrappedEnabled: true")
     (root / "StatsPage.qml").write_text(
         qml.replace("file:///contents/.scrobbler.log", module + "history.log")
-           .replace("file:///tmp/walkman-stats-v17/index.json", module + "covers.json")
-           .replace("file:///tmp/walkman-stats-v17/request", module + "request"), encoding="utf-8")
+           .replace("file:///tmp/walkman-stats-v18/index.json", module + "covers.json")
+           .replace("file:///tmp/walkman-stats-v18/request", module + "request"), encoding="utf-8")
 
     stubs = {
         "ScreenBase": 'Item { clip: true }',
@@ -293,8 +295,11 @@ Rectangle {
     property int timerViews: Addons.Extras.timerViews
     property bool clockScheduled: Addons.Extras.minute.running
     property bool sleepScheduled: Addons.Extras.sleep.running
+    property real uptimeDeadline: Addons.Extras.uptimeDeadline
+    property bool progressScheduled: Addons.Extras.sleepProgress.running
     function setSystemTime(ms) { Addons.Extras.testTime = ms }
     function syncClock() { Addons.Extras.updateClock() }
+    function checkSleep() { Addons.Extras.checkSleep(true) }
     property bool testDateSettings: false
     property bool cachedHeaderVisible: false
     function chooseClock(enabled, centered) { Addons.Extras.setClock(enabled, centered) }
@@ -308,10 +313,15 @@ Rectangle {
         source: "DateSettingTop.qml"
     }
     BasicPlayerControls {
-        visible: false
+        visible: true
         properties: ({objectName:"testBasicPlayerControls",dispMode:9,playState:screen.playing,
                       playerButtonEnabled:true,playTitle:"",shuffleState:false,shuffleVisible:false,repeatModeState:0,repeatModeVisible:false})
         onPlayButtonClicked: { screen.pauses++; screen.playing = false }
+    }
+    BasicPlayerControls {
+        visible: false
+        properties: ({objectName:"staleControls",dispMode:9,playState:true,playerButtonEnabled:true,playTitle:"",shuffleState:false,shuffleVisible:false,repeatModeState:0,repeatModeVisible:false})
+        onPlayButtonClicked: { screen.pauses++; screen.playing = !screen.playing }
     }
     QtObject {
         id: screenController
@@ -800,6 +810,12 @@ Rectangle {
     active_start = visible_item(timer_page, "walkmanTimerStart")
     assert active_start.property("label") == "Перезапустить" and active_start.property("selectedColor").name() == "#315f40"
     assert visible_item(timer_page, "walkmanTimerReadout").property("text") == "01:17"
+    scene_click(view, preset)
+    assert timer_page.property("duration") == 90 and screen.property("timerMinutes") == 77
+    assert screen.property("pauses") == 0
+    scene_click(view, active_start)
+    assert screen.property("timerRunning") and screen.property("timerMinutes") == 90
+    assert screen.property("pauses") == 0
     click(view, 300, 764)
     assert visible_item(screen, "walkmanTimerPage") is None and screen.property("timerRunning")
     (root / "clock/current").write_text("off-right")
@@ -819,13 +835,21 @@ Rectangle {
     screen.cancelTestTimer()
     screen.expireTimer()
     assert screen.property("pauses") == 1 and not screen.property("timerRunning")
-    # Simulate the system clock moving past the deadline while the page is
-    # closed, then a wake notification. The pause must occur exactly once.
+    # Moving wall time forwards or backwards must never end the sleep timer.
+    # Only elapsed uptime (or the one-shot Qt timer) may expire it.
     screen.setProperty("playing", True)
     screen.startTestTimer()
-    screen.setSystemTime(QDateTime.currentMSecsSinceEpoch() + 65000)
+    wait_until(lambda: screen.property("uptimeDeadline") > 0, "Monotonic sleep deadline not initialized")
+    screen.setSystemTime(QDateTime.currentMSecsSinceEpoch() + 3600000)
     screen.syncClock()
-    assert not screen.property("timerRunning") and screen.property("pauses") == 2
+    assert screen.property("timerRunning") and screen.property("pauses") == 1
+    screen.setSystemTime(QDateTime.currentMSecsSinceEpoch() - 3600000)
+    screen.syncClock()
+    assert screen.property("timerRunning") and screen.property("pauses") == 1
+    (root / "uptime").write_text("185.00 40.00")
+    screen.checkSleep()
+    wait_until(lambda: not screen.property("timerRunning"), "Expired elapsed-time deadline was not honored")
+    assert screen.property("pauses") == 2 and not screen.property("progressScheduled")
     screen.syncClock()
     assert screen.property("pauses") == 2
     screen.setSystemTime(-1)

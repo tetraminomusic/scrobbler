@@ -6,7 +6,7 @@ function parse(text) {
     var durations = packed ? new Float64Array(256) : [];
     var trackIds = packed ? new Uint32Array(256) : [];
     var outputs = packed ? new Uint8Array(256) : [];
-    var songs = [], artists = Object.create(null), count = 0;
+    var songs = [], artists = Object.create(null), count = 0, routes = [0,0,0];
     function grow(array, capacity) {
         var next = new array.constructor(capacity);
         next.set(array);
@@ -48,7 +48,9 @@ function parse(text) {
         durations[count] = duration;
         trackIds[count] = song.id;
         var output = f[8] ? f[8].trim() : "";
-        outputs[count++] = output === "bluetooth" ? 1 : output === "wired" ? 2 : 0;
+        var route = output === "bluetooth" ? 1 : output === "wired" ? 2 : 0;
+        outputs[count++] = route;
+        routes[route]++;
     }
     if (packed) {
         times = times.subarray(0, count);
@@ -56,7 +58,7 @@ function parse(text) {
         trackIds = trackIds.subarray(0, count);
         outputs = outputs.subarray(0, count);
     }
-    return {times: times, durations: durations, trackIds: trackIds, outputs: outputs, songs: songs, ordered: ordered};
+    return {times: times, durations: durations, trackIds: trackIds, outputs: outputs, songs: songs, ordered: ordered, routes: routes};
 }
 
 function coverKey(artist, album, track) {
@@ -263,7 +265,7 @@ WorkerScript.onMessage = function(message) {
     case "history":
         read(message.url, 8 * 1024 * 1024, function(text, tooLarge) {
             history = parse(text);
-            WorkerScript.sendMessage({type: "history", tooLarge: tooLarge, dates: historyDates(history)});
+            WorkerScript.sendMessage({type: "history", tooLarge: tooLarge, dates: historyDates(history), routes: history.routes});
         });
         break;
     case "marker":

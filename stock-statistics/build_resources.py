@@ -6,7 +6,7 @@ import struct
 import zlib
 
 STOCK_HASH = "060113187ae47c839af6b2388d286bae46f411ffe8721f15a48424cf204725dc"
-RUNTIME = "/system/vendor/unknown321/walkman-stats-v17"
+RUNTIME = "/system/vendor/unknown321/walkman-stats-v18"
 CONTENTS_AT = 6501641
 LIBRARY_AT = 6258049
 
@@ -165,7 +165,7 @@ def patch_player_controls(text, runtime):
     text = substitute(text, 'import "qrc:/components"', 'import "qrc:/components"\nimport "file://%s/" as Addons' % runtime)
     return substitute(text, "    MouseArea {", """    Connections {
         target: Addons.Extras
-        onPauseRequested: if (p.playState && p.playerButtonEnabled && Addons.Extras.claimPause()) basicPlayerControls.playButtonClicked()
+        onPauseRequested: if (basicPlayerControls.visible && p.playState && p.playerButtonEnabled && Addons.Extras.claimPause()) basicPlayerControls.playButtonClicked()
     }
     MouseArea {""")
 

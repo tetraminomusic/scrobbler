@@ -72,7 +72,8 @@ Rectangle {
         }
         Text {
             width: parent.width; horizontalAlignment: Text.AlignHCenter
-            text: view.running ? "Остановка в " + view.stopTime() : "часы и минуты"
+            text: view.running ? (view.duration !== Addons.Extras.sleepMinutes ?
+                "Новый интервал: " + view.formatDuration(view.duration) : "Остановка в " + view.stopTime()) : "часы и минуты"
             color: "#999999"; font.pixelSize: 20
         }
     }

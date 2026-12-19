@@ -28,8 +28,9 @@ func TestLibraryCovers(t *testing.T) {
 	INSERT INTO artists VALUES(1,'Artist');
 	INSERT INTO albums VALUES(1,'Internal'),(2,'Card');
 	INSERT INTO images VALUES(1,'/data/mnt/internal/MUSIC/file.mp3',17,0),
-	                         (2,'/data/mnt/external/MUSIC/file.flac',17,0);
-	INSERT INTO object_body VALUES(1,1,1,'One',1,0,1),(2,1,2,'Two',0,2,1),(3,1,2,'Skip',2,0,1);`)
+	                         (2,'/data/mnt/external/MUSIC/file.flac',17,0),
+	                         (3,'/data/mnt/internal/MUSIC/missing.jpg',0,0);
+	INSERT INTO object_body VALUES(1,1,1,'One',3,1,1),(2,1,2,'Two',0,0,1),(3,1,2,'Skip',2,0,1);`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestLibraryCovers(t *testing.T) {
 			t.Fatal("indexing must not open audio files", result, opens)
 		}
 		for _, track := range result.Tracks {
-			if track.ID == 3 || track.Picture == 0 {
+			if track.ID == 0 || track.Picture == 0 {
 				t.Fatal(track)
 			}
 			base := filepath.Join(session.dir, fmt.Sprint(track.Picture))
@@ -86,7 +87,7 @@ func TestLibraryCovers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if track.ID == 2 && !card {
+			if track.Tags[2] == "Two" && !card {
 				if string(status) != "none" {
 					t.Fatal("missing card should complete with a fallback")
 				}

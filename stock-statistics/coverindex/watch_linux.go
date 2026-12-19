@@ -158,6 +158,10 @@ func watch(database, history, dir string, wrapped bool) error {
 		previous = nil
 		if current != nil {
 			if stateOK && priorOK && state.mounts == currentState.mounts {
+				// Only cached image files can be reused after replacing the
+				// index. The old candidate lists and completion map aren't read again.
+				current.sources = nil
+				current.done = nil
 				previous = current
 			} else {
 				_ = os.RemoveAll(current.dir)

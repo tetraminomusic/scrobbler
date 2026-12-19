@@ -12,8 +12,8 @@ Rectangle {
     signal pageReady(var page)
 
     property url historySource: "file:///contents/.scrobbler.log"
-    property url coverSource: "file:///tmp/walkman-stats-v17/index.json"
-    property url coverRequest: "file:///tmp/walkman-stats-v17/request"
+    property url coverSource: "file:///tmp/walkman-stats-v18/index.json"
+    property url coverRequest: "file:///tmp/walkman-stats-v18/request"
     property var today: new Date(Addons.Extras.dayStamp)
     property int year: today.getUTCFullYear()
     property string periodMode: "week"
@@ -23,6 +23,7 @@ Rectangle {
     property string albumFilter: ""
     property bool timeFirst: false
     property int outputFilter: -1
+    property var routeCounts: [0,0,0]
     property bool historyReady: false
     property bool loading: true
     property bool chartBusy: false
@@ -101,6 +102,7 @@ Rectangle {
             if (messageObject.type === "history") {
                 view.readState = messageObject.tooLarge ? "Журнал больше 8 МиБ" : "";
                 view.historyDates = messageObject.dates;
+                view.routeCounts = messageObject.routes;
                 view.historyReady = true;
                 view.scheduleChart();
             } else if (messageObject.type === "chart") {
@@ -293,6 +295,14 @@ Rectangle {
         if (periodMode === "day") return Stats.dateLabel(Stats.dateParts(today));
         return Stats.dateLabel(Stats.dateParts(new Date(selectedRange[0] * 1000))) + " – " +
                Stats.dateLabel(Stats.dateParts(new Date((selectedRange[1] - 1) * 1000)));
+    }
+
+    function emptyLabel() {
+        if (loading) return "Загрузка…";
+        if (readState) return readState;
+        if (outputFilter < 0) return "За этот период записей нет";
+        var caption = "В этом разделе за выбранный период записей нет";
+        return caption + "\nЗа всё время: " + routeCounts[outputFilter] + "\nСтарые записи без метки выхода: " + routeCounts[0];
     }
 
     MouseArea { anchors.fill: parent }
@@ -722,7 +732,7 @@ Rectangle {
                 Text {
                     anchors { left: parent.left; right: parent.right; top: parent.top; margins: 22 }
                     visible: tab.category === view.category && tab.count === 0
-                    text: view.loading ? "Загрузка…" : view.readState || "За этот период записей нет"
+                    text: view.emptyLabel()
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     color: "#a5a5a5"; font.pixelSize: 20

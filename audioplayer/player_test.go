@@ -17,6 +17,18 @@ import (
 
 type DumbResolver struct{ duration uint }
 
+func TestClassifyOutput(t *testing.T) {
+	for _, test := range []struct{ device, jack, want string }{
+		{"5", "0", "bluetooth"}, {"5", "2", "bluetooth"},
+		{"2", "2", "wired"}, {"", "2", "wired"},
+		{"2", "0", ""}, {"6", "2", ""}, {"", "0", ""},
+	} {
+		if got := classifyOutput(test.device, test.jack); got != test.want {
+			t.Errorf("device %q jack %q: got %q want %q", test.device, test.jack, got, test.want)
+		}
+	}
+}
+
 func (d *DumbResolver) Resolve(s string) (*resolver.Content, error) {
 	duration := d.duration
 	if duration == 0 {

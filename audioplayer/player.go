@@ -575,16 +575,23 @@ func (p *AudioPlayer) Tick() error {
 	return nil
 }
 
-// The Sony output selection is tracked from the system log. On output 2,
-// confirm the analog jack before marking a play as wired.
+// Device 5 explicitly selects Bluetooth. Device 2 and a missing route event
+// can be classified as wired using the current analog jack state. USB and
+// other explicitly selected routes remain unknown.
 func (p *AudioPlayer) playbackOutput() string {
-	if p.outputDevice == "5" {
+	if p.outputDevice == "5" || (p.outputDevice != "2" && p.outputDevice != "") {
+		return classifyOutput(p.outputDevice, "")
+	}
+	state, _ := os.ReadFile("/sys/class/switch/cxd3778gf_h2w/state")
+	return classifyOutput(p.outputDevice, strings.TrimSpace(string(state)))
+}
+
+func classifyOutput(device, jack string) string {
+	if device == "5" {
 		return "bluetooth"
 	}
-	if p.outputDevice == "2" {
-		if state, err := os.ReadFile("/sys/class/switch/cxd3778gf_h2w/state"); err == nil && strings.TrimSpace(string(state)) == "2" {
-			return "wired"
-		}
+	if (device == "2" || device == "") && jack == "2" {
+		return "wired"
 	}
 	return ""
 }

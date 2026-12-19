@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
 	"io"
@@ -93,9 +94,9 @@ func played(path string) (map[tags]int, error) {
 	return wanted, scanner.Err()
 }
 
-func lookup(ctx context.Context, database string, wanted map[tags]int) (map[tags]source, error) {
+func lookup(ctx context.Context, database string, wanted map[tags]int) (map[tags]source, map[[2]string][]source, error) {
 	if len(wanted) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	dbPath := filepath.ToSlash(database)
 	if filepath.VolumeName(database) != "" && !strings.HasPrefix(dbPath, "/") {
@@ -104,30 +105,37 @@ func lookup(ctx context.Context, database string, wanted map[tags]int) (map[tags
 	uri := url.URL{Scheme: "file", Path: dbPath, RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)"}
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer db.Close()
 	rows, err := db.QueryContext(ctx, `
         SELECT b.object_id,COALESCE(a.value,''),COALESCE(l.value,''),b.title,
-               COALESCE(i.value,''),COALESCE(i.dataoffset,0),COALESCE(i.datasize,0)
+               COALESCE(m.value,''),COALESCE(m.dataoffset,0),COALESCE(m.datasize,0),
+               COALESCE(o.value,''),COALESCE(o.dataoffset,0),COALESCE(o.datasize,0)
         FROM object_body b
         LEFT JOIN artists a ON a.id=b.artist_id
         LEFT JOIN albums l ON l.id=b.album_id
-        LEFT JOIN images i ON i.id=COALESCE(NULLIF(b.othumb_id,0),b.mthumb_id)
+        LEFT JOIN images m ON m.id=b.mthumb_id
+        LEFT JOIN images o ON o.id=b.othumb_id
         WHERE b.media_type=1 AND b.title<>'' AND b.object_id BETWEEN 1 AND 4294967295
-          AND (b.othumb_id>0 OR b.mthumb_id>0)
         ORDER BY b.object_id`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	found := make(map[tags]source)
+	albums := make(map[[2]string][]source)
+	for key := range wanted {
+		albums[albumKey(key)] = nil
+	}
 	for rows.Next() {
 		var key tags
-		var s source
-		if err := rows.Scan(&s.ID, &key[0], &key[1], &key[2], &s.File, &s.Offset, &s.Size); err != nil {
-			return nil, err
+		var medium, original source
+		if err := rows.Scan(&medium.ID, &key[0], &key[1], &key[2], &medium.File, &medium.Offset, &medium.Size,
+			&original.File, &original.Offset, &original.Size); err != nil {
+			return nil, nil, err
 		}
+		original.ID = medium.ID
 		for i := range key {
 			key[i] = strings.ReplaceAll(key[i], "\t", "")
 		}
@@ -138,13 +146,33 @@ func lookup(ctx context.Context, database string, wanted map[tags]int) (map[tags
 			key[1] = "Без альбома"
 		}
 		if wanted[key] > 0 && found[key].ID == 0 {
-			found[key] = s
-			if len(found) == len(wanted) {
-				break
+			found[key] = source{ID: medium.ID}
+		}
+		album := albumKey(key)
+		if candidates, known := albums[album]; known && len(candidates) < 6 {
+			for _, cover := range []source{medium, original} {
+				if len(candidates) >= 6 || !validCoverSource(cover) {
+					continue
+				}
+				duplicate := false
+				for _, prior := range candidates {
+					if cover.File == prior.File && cover.Offset == prior.Offset && cover.Size == prior.Size {
+						duplicate = true
+						break
+					}
+				}
+				if !duplicate {
+					candidates = append(candidates, cover)
+				}
 			}
+			albums[album] = candidates
 		}
 	}
-	return found, rows.Err()
+	return found, albums, rows.Err()
+}
+
+func validCoverSource(s source) bool {
+	return len(mediaPaths(s.File)) > 0 && s.Offset >= 0 && s.Size >= 0 && s.Size <= maxBytes
 }
 
 // Only use Sony's media roots. Images may be embedded in the track or in a
@@ -266,7 +294,7 @@ func prepareIndex(db, history, directory string) (index, *coverSession, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	found, err := lookup(ctx, db, wanted)
+	found, candidates, err := lookup(ctx, db, wanted)
 	if err != nil {
 		return index{}, nil, err
 	}
@@ -304,11 +332,10 @@ func prepareIndex(db, history, directory string) (index, *coverSession, error) {
 		return found[keys[i]].ID < found[keys[j]].ID
 	})
 	for _, key := range keys {
-		s := found[key]
-		if len(mediaPaths(s.File)) == 0 || s.Offset < 0 || s.Size < 0 || s.Size > maxBytes {
+		album := albumKey(key)
+		if len(candidates[album]) == 0 {
 			continue
 		}
-		album := albumKey(key)
 		picture := albums[album]
 		if picture == 0 {
 			if len(session.sources) >= maxPictures {
@@ -323,15 +350,17 @@ func prepareIndex(db, history, directory string) (index, *coverSession, error) {
 			if err := os.Chmod(path, 0644); err != nil {
 				return index{}, nil, err
 			}
-			session.sources = append(session.sources, nil)
+			session.sources = append(session.sources, candidates[album])
 			albums[album] = picture
-		}
-		if len(session.sources[picture-1]) < 3 {
-			session.sources[picture-1] = append(session.sources[picture-1], s)
 		}
 	}
 	for _, key := range keys {
-		result.Tracks = append(result.Tracks, match{key, found[key].ID, albums[albumKey(key)]})
+		album := albumKey(key)
+		id := found[key].ID
+		if len(candidates[album]) > 0 {
+			id = candidates[album][0].ID
+		}
+		result.Tracks = append(result.Tracks, match{key, id, albums[album]})
 	}
 	committed = true
 	return result, session, nil

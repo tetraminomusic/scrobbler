@@ -1,6 +1,6 @@
 #!/bin/sh
 BB=/xbin/busybox
-payload=/system/vendor/unknown321/walkman-stats-v17
+payload=/system/vendor/unknown321/walkman-stats-v18
 hook='    exec /bin/sh /init.walkman-stats.sh'
 
 fail() { printf '%s\n' "Walkman Stats: $*" >&2; exit 1; }
