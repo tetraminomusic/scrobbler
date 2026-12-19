@@ -11,8 +11,8 @@ Rectangle {
     signal pageReady(var page)
 
     property url historySource: "file:///contents/.scrobbler.log"
-    property url coverSource: "file:///tmp/walkman-stats-v12/index.json"
-    property url coverRequest: "file:///tmp/walkman-stats-v12/request"
+    property url coverSource: "file:///tmp/walkman-stats-v16/index.json"
+    property url coverRequest: "file:///tmp/walkman-stats-v16/request"
     property var today: new Date()
     property int year: today.getUTCFullYear()
     property string periodMode: "week"
@@ -21,6 +21,7 @@ Rectangle {
     property string artistFilter: ""
     property string albumFilter: ""
     property bool timeFirst: false
+    property int outputFilter: -1
     property bool historyReady: false
     property bool loading: true
     property bool chartBusy: false
@@ -43,7 +44,7 @@ Rectangle {
     property var summary: ({plays: 0, seconds: 0, count: 0})
     readonly property var query: ({
         lo: selectedRange[0], hi: isFinite(selectedRange[1]) ? selectedRange[1] : null,
-        artist: artistFilter, album: albumFilter, category: category, timeFirst: timeFirst
+        artist: artistFilter, album: albumFilter, category: category, timeFirst: timeFirst, output: outputFilter
     })
     property string dateMode: ""
     readonly property bool wrappedEnabled: false
@@ -52,6 +53,8 @@ Rectangle {
     property int dateEdge: 0
     property var draft: [[2000, 1, 1], [2000, 1, 1]]
     property string dateError: ""
+    property var historyDates: []
+    property bool draftAllTime: false
     readonly property var currentDate: draft[dateEdge]
     readonly property var months: ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
                                    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
@@ -93,6 +96,7 @@ Rectangle {
         onMessage: {
             if (messageObject.type === "history") {
                 view.readState = messageObject.tooLarge ? "Журнал больше 8 МиБ" : "";
+                view.historyDates = messageObject.dates;
                 view.historyReady = true;
                 view.scheduleChart();
             } else if (messageObject.type === "chart") {
@@ -221,12 +225,26 @@ Rectangle {
         var now = Stats.dateParts(today);
         dateEdge = 0;
         dateError = "";
+        draftAllTime = false;
         if (mode === "year" || mode === "wrapYear") draft = [[mode === "year" ? year : wrappedYear, 1, 1], now];
         else draft = [
             firstDate ? Stats.dateParts(new Date(Stats.dateOnly(firstDate) * 1000)) : [now[0], now[1], 1],
             lastDate ? Stats.dateParts(new Date(Stats.dateOnly(lastDate) * 1000)) : now
         ];
         dateMode = mode;
+        if (mode === "custom" && periodMode === "all") selectAllTime();
+    }
+
+    function selectAllTime() {
+        var fallback = Stats.dateParts(today);
+        var bounds = historyDates.length ? historyDates.map(function(value) {
+            return Stats.dateParts(new Date(value * 1000));
+        }) : [fallback, fallback];
+        if (bounds[0][0] > 2099) bounds[0] = [2099, 12, 31];
+        if (bounds[1][0] > 2099) bounds[1] = [2099, 12, 31];
+        draft = bounds;
+        draftAllTime = true;
+        dateError = "";
     }
 
     function setPart(part, value) {
@@ -235,6 +253,7 @@ Rectangle {
         date[2] = Math.min(date[2], Stats.daysInMonth(date[0], date[1]));
         var next = draft.slice();
         next[dateEdge] = date;
+        if (Stats.dateString(currentDate) !== Stats.dateString(date)) draftAllTime = false;
         draft = next;
         dateError = "";
     }
@@ -247,6 +266,11 @@ Rectangle {
         }
         if (dateMode === "year") year = currentDate[0];
         else {
+            if (draftAllTime) {
+                periodMode = "all";
+                dateMode = "";
+                return;
+            }
             var start = Stats.dateString(draft[0]), end = Stats.dateString(draft[1]);
             if (start > end) {
                 dateError = "Дата «По» раньше даты «С»";
@@ -262,6 +286,7 @@ Rectangle {
     function rangeLabel() {
         if (periodMode === "all") return "Вся история";
         if (periodMode === "year") return year + " год";
+        if (periodMode === "day") return Stats.dateLabel(Stats.dateParts(today));
         return Stats.dateLabel(Stats.dateParts(new Date(selectedRange[0] * 1000))) + " – " +
                Stats.dateLabel(Stats.dateParts(new Date((selectedRange[1] - 1) * 1000)));
     }
@@ -333,14 +358,14 @@ Rectangle {
             Row {
                 width: parent.width
                 Repeater {
-                    model: [{t: "Неделя", k: "week"}, {t: "Месяц", k: "month"},
-                            {t: "Год", k: "year"}, {t: "Всё", k: "all"}, {t: "Даты", k: "custom"}]
+                    model: [{t: "День", k: "day"}, {t: "Неделя", k: "week"}, {t: "Месяц", k: "month"},
+                            {t: "Год", k: "year"}, {t: "Даты", k: "custom"}]
                     StatsButton {
                         width: controls.width / 5
                         label: modelData.t
                         textSize: 19
                         outlined: true
-                        selected: view.periodMode === modelData.k
+                        selected: view.periodMode === modelData.k || (view.periodMode === "all" && modelData.k === "custom")
                         onClicked: view.openPeriod(modelData.k)
                     }
                 }
@@ -404,6 +429,14 @@ Rectangle {
             id: sortBar
             anchors { left: parent.left; right: parent.right; top: controls.bottom; leftMargin: 16; rightMargin: 16 }
             height: 57
+            StatsButton {
+                width: 215; height: parent.height
+                visible: !view.artistFilter && !view.albumFilter
+                label: ["Выход: все", "Неизвестный", "Bluetooth", "Проводные"][view.outputFilter + 1]
+                textSize: 17; chevron: true
+                onClicked: view.outputFilter = view.outputFilter === -1 ? 1 :
+                    view.outputFilter === 1 ? 2 : view.outputFilter === 2 ? 0 : -1
+            }
             StatsButton {
                 anchors.right: parent.right
                 width: 224; height: parent.height
@@ -747,15 +780,28 @@ Rectangle {
                 }
                 Text {
                     width: parent.width - 32; x: 16
-                    height: 26
+                    visible: view.dateError !== ""
                     horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
                     text: view.dateError
                     color: "#ffb5b5"; font.pixelSize: 19
                 }
-                StatsButton {
-                    x: 16; width: parent.width - 32; height: 55
-                    label: "Применить"; selected: true
-                    onClicked: view.applyPeriod()
+                Row {
+                    x: 16; width: calendar.width - 32
+                    spacing: 8
+                    StatsButton {
+                        width: (parent.width - parent.spacing) / 2; height: 55
+                        visible: view.dateMode === "custom"
+                        label: "Всё время"; outlined: true; selected: view.draftAllTime
+                        enabled: view.historyReady
+                        onClicked: view.selectAllTime()
+                    }
+                    StatsButton {
+                        width: view.dateMode === "custom" ? (parent.width - parent.spacing) / 2 : parent.width
+                        height: 55
+                        label: "Применить"; selected: true
+                        onClicked: view.applyPeriod()
+                    }
                 }
             }
         }

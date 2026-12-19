@@ -1,6 +1,6 @@
 #!/bin/sh
 BB=/xbin/busybox
-payload=/system/vendor/unknown321/walkman-stats-v12
+payload=/system/vendor/unknown321/walkman-stats-v16
 stock=/system/vendor/sony/bin/HgrmMediaPlayerApp
 hook='    exec /bin/sh /init.walkman-stats.sh'
 sha_matches() {
@@ -62,10 +62,7 @@ else
     "$BB" mkdir -m 0755 "$stage" || fail 'cannot create staging directory'
     "$BB" cp "$stock" "$stage/HgrmMediaPlayerApp" || fail 'could not stage the Sony executable'
     "$BB" cp coverindex $data_files "$stage/" || fail 'could not stage statistics files'
-    "$BB" dd if=contents.block of="$stage/HgrmMediaPlayerApp" bs=1 seek=@CONTENTS_OFFSET@ conv=notrunc ||
-        fail 'could not write library screen resource to the copy'
-    "$BB" dd if=library.block of="$stage/HgrmMediaPlayerApp" bs=1 seek=@LIBRARY_OFFSET@ conv=notrunc ||
-        fail 'could not write library grid resource to the copy'
+    @PATCH_BLOCKS@
     verify_payload "$stage" || fail 'patched copy did not pass verification'
     "$BB" chmod 0755 "$stage/HgrmMediaPlayerApp" "$stage/coverindex" || fail 'could not set executable permissions'
     for file in $data_files; do

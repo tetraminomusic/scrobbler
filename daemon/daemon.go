@@ -15,6 +15,7 @@ import (
 	"scrobbler/resolver"
 	"scrobbler/server"
 	"strings"
+	"time"
 )
 
 var name = "scrobbler"
@@ -119,6 +120,9 @@ func Start() error {
 	go func() {
 		defer close(stop)
 		for line := range logEntries {
+			if event := outputTraceEvent(line); event != "" {
+				recordOutputTrace(outputTracePath, event, time.Now())
+			}
 			if eventTracePath != "" {
 				tracePlaybackLine(line)
 			}

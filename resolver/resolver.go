@@ -30,6 +30,7 @@ type Content struct {
 	Rating         bool // true if listened more than 50% of duration
 	StartedAt      int64
 	MusicBrainzTID string
+	PlaybackOutput string
 	SampleRate     int
 	Bitrate        int
 	Channels       int
@@ -64,7 +65,7 @@ func (c *Content) String() string {
 		rating = Listened
 	}
 
-	return fmt.Sprintf("%s\t%s\t%s\t%s\t%d\t%s\t%d\t",
+	line := fmt.Sprintf("%s\t%s\t%s\t%s\t%d\t%s\t%d\t",
 		strings.ReplaceAll(c.Artist, "\t", ""),
 		strings.ReplaceAll(c.Album, "\t", ""),
 		strings.ReplaceAll(c.Track, "\t", ""),
@@ -73,6 +74,10 @@ func (c *Content) String() string {
 		rating,
 		c.StartedAt,
 	)
+	if c.PlaybackOutput == "wired" || c.PlaybackOutput == "bluetooth" {
+		line += "\t" + c.PlaybackOutput
+	}
+	return line
 }
 
 type DBResolver struct {

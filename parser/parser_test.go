@@ -327,12 +327,14 @@ func TestLogParser_Parse(t *testing.T) {
 		{
 			name: "many events",
 			args: args{
-				expectedEvents: 107,
+				expectedEvents: 109,
 				filename:       "test/many_events.log",
 				lines:          nil,
 			},
 			want: []Event{
 				EventStorageMounted{},
+				EventOutputDevice{Device: "2"},
+				EventOutputDevice{Device: "2"},
 				EventContentURI{URI: "/data/mnt/internal/MUSIC/Don't Drift Too Far.dsf"},
 				EventPlayerStateChange{Before: "OMX_StateLoaded", After: "OMX_StateIdle"},
 				EventPlayerStateChange{Before: "OMX_StateLoaded", After: "OMX_StateIdle"},

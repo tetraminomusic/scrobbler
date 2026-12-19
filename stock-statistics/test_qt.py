@@ -19,6 +19,7 @@ from PyQt5.QtQuick import QQuickImageProvider, QQuickItem, QQuickView
 from PyQt5.QtTest import QTest
 
 from build_resources import RUNTIME, build
+from build_package import DATA_FILES
 
 SOURCE = Path(__file__).resolve().parent
 AUDIT = Path(sys.argv[1])
@@ -66,6 +67,16 @@ class CoverProvider(QQuickImageProvider):
         image = QImage(53, 53, QImage.Format_RGB32)
         image.fill(0x456789)
         return image, image.size()
+
+class StatusModel(LibraryModel):
+    roles = ["QmlIntRole","ParamIntFrameSize","ParamAnimationImageRole","ParamQvariantRole"]
+
+    def __init__(self):
+        QAbstractListModel.__init__(self)
+        self.items = [dict(zip(self.roles, row)) for row in [
+            (1,148,"play",[]), (2,100,"",[0,83,False]), (1,126,"",[]),
+            (1,60,"bluetooth",[]), (5,46,"",[0,80,False,False])
+        ]]
 
 
 def click(view, x, y):
@@ -123,8 +134,46 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
         for resource in ('"qrc:/"', '"qrc:/parts"', '"qrc:/framework"', '"qrc:/components"'):
             qml = qml.replace("import " + resource, 'import "."')
         (root / target).write_text(qml.replace("file://" + RUNTIME + "/", module), encoding="utf-8")
-    for path in SOURCE.glob("Stats*"):
-        shutil.copyfile(path, root / path.name)
+    for name in (*DATA_FILES, "StatsWrapped.qml"):
+        shutil.copyfile(SOURCE / name, root / name)
+    original = (root / "Extras.qml").read_text(encoding="utf-8")
+    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v16/clock/", module + "clock/"), encoding="utf-8")
+    (root / "clock").mkdir()
+    (root / "clock/current").write_text("right")
+    (root / "clock/center").touch()
+    (root / "clock/off-center").touch()
+    (root / "clock/right").touch()
+    controls = chunks["controls"][2].decode()
+    for resource in ('"qrc:/parts"', '"qrc:/components"'):
+        controls = controls.replace("import " + resource, 'import "."')
+    (root / "BasicPlayerControls.qml").write_text(controls.replace("file://" + RUNTIME + "/", module), encoding="utf-8")
+    date_settings = chunks["date"][2].decode()
+    date_settings = "\n".join(line for line in date_settings.splitlines()
+                               if not line.startswith("import QtQuick.Controls"))
+    for resource in ('"qrc:/parts"', '"qrc:/components"'):
+        date_settings = date_settings.replace("import " + resource, 'import "."')
+    (root / "DateSettingTop.qml").write_text(date_settings.replace("file://" + RUNTIME + "/", module), encoding="utf-8")
+    clock_settings = (root / "ClockSettings.qml").read_text(encoding="utf-8")
+    (root / "ClockSettings.qml").write_text(clock_settings.replace('import "qrc:/components"', 'import "."'), encoding="utf-8")
+    status_qml = chunks["status"][2].decode().replace('import "qrc:/parts"', 'import "."')
+    (root / "StatusBar.qml").write_text(status_qml.replace("file://" + RUNTIME + "/", module), encoding="utf-8")
+    native = AUDIT / "qrc-groups/5e0346"
+    stock_status = (native / "components/StatusBar.qml").read_text(encoding="utf-8")
+    (root / "StockStatusBar.qml").write_text(stock_status.replace('import "qrc:/parts"', 'import "."'), encoding="utf-8")
+    native_label = (native / "parts/SCmnMonospaceLabel.qml").read_text(encoding="utf-8")
+    (root / "SCmnMonospaceLabel.qml").write_text(native_label.replace('import "qrc:/parts"', 'import "."'), encoding="utf-8")
+    overlay = (root / "ClockOverlay.qml").read_text(encoding="utf-8")
+    (root / "ClockOverlay.qml").write_text(overlay.replace('import "qrc:/parts"', 'import "."'), encoding="utf-8")
+    (root / "icon").mkdir()
+    for name, body in {
+        "StatusIcon": '''Item { property var animationImage; property string currentImage: animationImage || ""
+            Rectangle { width: parent.currentImage ? 24 : 0; height: 24; color: "#cccccc" } }''',
+        "VolumeIcon": '''Item { property var animationImage; property var param
+            Rectangle { width: 58; height: 24; color: "#cccccc" } }''',
+        "BatteryRemainingImageIcon": '''Item { property var animationImage; property var param
+            Rectangle { width: 46; height: 24; color: "#cccccc" } }''',
+    }.items():
+        (root / "icon" / (name+".qml")).write_text("import QtQuick 2.3\n"+body, encoding="utf-8")
 
     rows = [
         ("Depeche Mode", "Violator", "Enjoy the Silence", 256, "L", "2026-12-10"),
@@ -152,8 +201,8 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
         qml = qml.replace("wrappedEnabled: false", "wrappedEnabled: true")
     (root / "StatsPage.qml").write_text(
         qml.replace("file:///contents/.scrobbler.log", module + "history.log")
-           .replace("file:///tmp/walkman-stats-v12/index.json", module + "covers.json")
-           .replace("file:///tmp/walkman-stats-v12/request", module + "request"), encoding="utf-8")
+           .replace("file:///tmp/walkman-stats-v16/index.json", module + "covers.json")
+           .replace("file:///tmp/walkman-stats-v16/request", module + "request"), encoding="utf-8")
 
     stubs = {
         "ScreenBase": 'Item { clip: true }',
@@ -167,6 +216,30 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
             function close() { screen.modal = false }
         }''',
         "SCmnLabel": 'Text {}',
+        "SCmnMarquee": '''Item {
+            property int pixelSize; property color fontColor; property int fontWeight
+            property bool isUseMarquee; property string left_mask_image_path; property string right_mask_image_path
+            function setMainText(text) {}
+        }''',
+        "SwipeDetectionButton": '''Item {
+            property bool enable; property bool isEnablePressAndHold
+            property Component loadComponent; property Component pressedComponent; property Component disableComponent
+            signal clicked(); signal pressAndHold(); signal released()
+        }''',
+        "ShuffleButton": 'Item { property bool enable; property bool is_shuffle; signal clicked() }',
+        "RepeatButton": 'Item { property bool enable; property int repeat_mode; signal clicked() }',
+        "SettingItemCheckbox": '''Item {
+            width:480; height:84; property string title; property string description
+            property bool checked; property bool useFixedFontSet; signal clicked()
+            MouseArea { anchors.fill: parent; onClicked: parent.clicked() }
+        }''',
+        "SettingItemNormal": '''Item {
+            width:480; height:84; property string title; property string description
+            property bool useFixedFontSet; signal clicked()
+            MouseArea { anchors.fill: parent; onClicked: parent.clicked() }
+        }''',
+        "ScreenTitleArea": 'Item { width:480; height:68; property string titleText; property bool visibleMusicLibraryTopicon; property int fontWeight }',
+        "DisclaimerGuide": 'Item { property string guideText }',
         "FunctionIconArea": """Item {
             height: 88
             property alias function_icon: functions
@@ -195,6 +268,7 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
         (root / (name + ".qml")).write_text(qml)
     harness = root / "Harness.qml"
     harness.write_text("""import QtQuick 2.3
+import "." as Addons
 Rectangle {
     id: screen
     color: "#000000"
@@ -202,12 +276,44 @@ Rectangle {
     property int selected: -1
     property bool modal: false
     property int plays: 0
+    property int pauses: 0
+    property bool playing: true
+    property bool timerRunning: Addons.Extras.sleepActive
+    property int timerMinutes: Addons.Extras.remaining
+    property string clockMode: Addons.Extras.clockMode
+    property bool testDateSettings: false
+    function chooseClock(enabled, centered) { Addons.Extras.setClock(enabled, centered) }
+    function expireTimer() { Addons.Extras.expire() }
+    function expireSoon() { Addons.Extras.sleep.interval = 40; Addons.Extras.sleep.restart() }
+    function startTestTimer() { Addons.Extras.startSleep(1) }
+    function cancelTestTimer() { Addons.Extras.cancelSleep() }
+    Loader {
+        active: screen.testDateSettings
+        x: 0; y: 28; width: 480; height: 700; z: 50
+        source: "DateSettingTop.qml"
+    }
+    BasicPlayerControls {
+        visible: false
+        properties: ({objectName:"testBasicPlayerControls",dispMode:9,playState:screen.playing,
+                      playerButtonEnabled:true,playTitle:"",shuffleState:false,shuffleVisible:false,repeatModeState:0,repeatModeVisible:false})
+        onPlayButtonClicked: { screen.pauses++; screen.playing = false }
+    }
     QtObject {
         id: screenController
         property string screenID: "sid_0901_library"
         signal updateScreen()
     }
-    Rectangle { width: 480; height: 28; color: "#282828"; objectName: "systemChrome" }
+    StatusBar {
+        objectName: "systemChrome"
+        stateIconList: stockStatus
+        isEnableStatusBarMouseArea: false
+    }
+    StockStatusBar {
+        objectName: "referenceChrome"
+        y: -30
+        stateIconList: stockStatus
+        isEnableStatusBarMouseArea: false
+    }
     Rectangle { y: 570; width: 480; height: 158; color: "#cc0000"; z: 8 }
     NavigationBar {
         y: 728; width: 480; height: 72; color: "#333333"; z: 8
@@ -239,11 +345,14 @@ Rectangle {
     view = QQuickView()
     controller = Controller()
     library = LibraryModel()
+    status = StatusModel()
     provider = CoverProvider()
     view.engine().rootContext().setContextProperty("controller", controller)
     view.engine().rootContext().setContextProperty("stockLibrary", library)
+    view.engine().rootContext().setContextProperty("stockStatus", status)
     view.engine().rootContext().setContextProperty("viewstyle", {
-        "bgcolor": {"D1": "#000000"}, "textcolor": {"L1": "#ffffff"}, "textsize": {"M": 25}
+        "bgcolor": {"D1": "#000000"}, "textcolor": {"L1": "#ffffff", "L3": "#666666"}, "textsize": {"M": 25,"L": 28,"SS": 20,"SSS": 18},
+        "empty_string": ""
     })
     view.engine().addImageProvider("coverart", provider)
     view.setSource(QUrl.fromLocalFile(str(harness)))
@@ -252,6 +361,104 @@ Rectangle {
     controller.available.emit()
     QTest.qWait(180)
     screen = view.rootObject()
+    clock_view = visible_item(screen, "walkmanClockOverlay")
+    assert clock_view.property("shown")
+    wait_until(lambda: clock_view.property("labelX") > 280, "Right-hand clock not laid out")
+    right_pos = clock_view.property("labelX")
+    clock_text = visible_item(screen, "walkmanClockText")
+    assert clock_text and len(clock_text.property("text")) == 5
+    assert clock_text.property("text")[2] == ":"
+    assert right_pos + clock_view.property("labelWidth") <= 374
+    system_chrome = screen.findChild(QQuickItem, "systemChrome")
+    reference_chrome = screen.findChild(QQuickItem, "referenceChrome")
+
+    def slots(chrome):
+        return [x for x in scene_items(chrome) if x.property("qmlNum") is not None]
+
+    def drawn_width(slot):
+        icon = slot.property("item")
+        role = slot.property("qmlNum")
+        if not icon or not role or (role == 1 and not icon.property("currentImage")):
+            return 0
+        bounds = icon.property("childrenRect")
+        return min(slot.width(), max(0, bounds.right())) if role <= 2 and bounds.width() > 0 else slot.width()
+
+    def check_native_geometry():
+        def geometry(chrome):
+            return [(s.property("qmlNum"), s.mapToScene(QPointF()).x(), s.width(), s.scale()) for s in slots(chrome)]
+        assert geometry(system_chrome) == geometry(reference_chrome), "Modified header moved or resized stock indicators"
+
+    status_slots = slots(system_chrome)
+    for x in (148,374,434):
+        slot = next(s for s in status_slots if s.property("x") == x)
+        assert slot.mapToScene(QPointF()).x() == x and slot.scale() == 1
+    assert sorted(drawn_width(s) for s in status_slots) == [0,24,24,46,58]
+    check_native_geometry()
+    assert clock_text.property("font").family() == "SST_Fixed"
+    assert clock_text.property("font").pixelSize() == 20
+    original_slots = status.items
+    status.beginResetModel()
+    status.items = [dict(zip(status.roles, (1,60,"icon",[]))) for _ in range(8)]
+    status.endResetModel()
+    wait_until(lambda: len(slots(system_chrome)) == 8,
+               "Dense status model did not load")
+    QTest.qWait(120)
+    check_native_geometry()
+    assert not clock_view.property("fits"), "No room for clock in fully occupied header"
+    assert visible_item(screen, "walkmanClockText") is None
+    # Free a middle slot and verify the clock returns at full size without moving any native icon.
+    status.items[4]["ParamAnimationImageRole"] = ""
+    status.items[4]["ParamIntFrameSize"] = 48
+    status.items[5]["ParamIntFrameSize"] = 72
+    status.dataChanged.emit(status.index(4, 0), status.index(5, 0), [Qt.UserRole + 1, Qt.UserRole + 2])
+    wait_until(lambda: clock_view.property("fits"), "Clock did not return after an indicator disappeared")
+    check_native_geometry()
+    clock_left = clock_view.property("labelX")
+    clock_right = clock_left + clock_view.property("labelWidth")
+    assert all(s.x()+drawn_width(s) <= clock_left or s.x() >= clock_right or not drawn_width(s)
+               for s in slots(system_chrome)), "Clock overlaps a crowded status slot"
+    screen.startTestTimer()
+    QTest.qWait(120)
+    assert clock_view.property("fits") and not clock_view.property("timerFits")
+    check_native_geometry()
+    screen.cancelTestTimer()
+    status.beginResetModel()
+    status.items = original_slots
+    status.endResetModel()
+    QTest.qWait(120)
+    check_native_geometry()
+    right_pos = clock_view.property("labelX")
+    (root / "clock/current").write_text("center")
+    screen.chooseClock(True, True)
+    wait_until(lambda: screen.property("clockMode") == "center", "Clock did not move to center")
+    wait_until(lambda: clock_view.property("labelX") < right_pos, "Clock did not move to center")
+    assert abs(clock_view.property("labelX") + clock_view.property("labelWidth")/2 - 240) < 4
+    check_native_geometry()
+    (root / "clock/current").write_text("off-center")
+    screen.chooseClock(False, True)
+    wait_until(lambda: not clock_view.property("shown"), "Clock could not be hidden")
+    (root / "clock/current").write_text("right")
+    screen.chooseClock(True, False)
+    wait_until(lambda: screen.property("clockMode") == "right", "Clock could not be re-enabled")
+    screen.setProperty("testDateSettings", True)
+    QTest.qWait(120)
+    position_setting = next(x for x in scene_items(screen) if x.isVisible() and x.property("title") == "Положение часов")
+    stock_rows = [next(x for x in scene_items(screen) if x.isVisible() and str(x.property("title")).startswith(code))
+                  for code in ("010006","010007","010062")]
+    toggle_setting = next(x for x in scene_items(screen) if x.isVisible() and x.property("title") == "Часы в строке состояния")
+    settings_rows = stock_rows + [toggle_setting, position_setting]
+    for before, after in zip(settings_rows, settings_rows[1:]):
+        assert before.mapToScene(QPointF(0,before.height())).y() <= after.mapToScene(QPointF()).y()+1, "Overlapping clock settings"
+    (root / "clock/current").write_text("center")
+    scene_click(view, position_setting)
+    wait_until(lambda: screen.property("clockMode") == "center", "Native date settings did not move the clock")
+    (root / "clock/current").write_text("off-center")
+    scene_click(view, toggle_setting)
+    wait_until(lambda: not clock_view.property("shown"), "Native date settings did not hide the clock")
+    screen.setProperty("testDateSettings", False)
+    (root / "clock/current").write_text("right")
+    screen.chooseClock(True, False)
+    wait_until(lambda: screen.property("clockMode") == "right", "Clock failed to restore position")
     click(view, 100, 145)
     assert screen.property("selected") == 0, "Stock category stopped routing taps"
     if "--full-page" in sys.argv:
@@ -293,6 +500,10 @@ Rectangle {
     assert capture.image().pixelColor(24, 727).red() < 45, "Background not dimmed"
     click(view, 300, 765)
     assert not screen.property("modal") and visible_item(screen, "walkmanStatsPage") is not None
+    click(view, 60, 137)
+    assert page.property("periodMode") == "day" and summary()["plays"] == 1
+    click(view, 150, 137)
+    assert page.property("periodMode") == "week" and summary()["plays"] == 3
     for direction, name in [(1, "walkmanStatsUpper"), (-1, "walkmanStatsLower")]:
         peak = []
         drag(view, (206, 553), (206, 553 + direction*107),
@@ -326,10 +537,21 @@ Rectangle {
     assert day is not None
     position = day.mapToScene(QPointF(day.width() / 2, day.height() / 2)).toPoint()
     drag(view, (position.x(), position.y() + 90), (position.x(), position.y() - 112))
-    assert page.property("draft").toVariant()[0][2] > 1, "Vertical swipe did not move the date wheel"
+    assert page.property("draft").toVariant()[0][2] > 1, (position, page.property("draft").toVariant())
     QTest.keyClick(view, Qt.Key_Escape)
     assert page.property("dateMode") == ""
-    click(view, 235, 137)
+    click(view, 422, 137)
+    all_time = next(item for item in scene_items(page) if item.property("label") == "Всё время")
+    scene_click(view, all_time)
+    assert page.property("draft").toVariant() == [[2025, 12, 9], [2026, 12, 11]]
+    assert summary()["plays"] == 3, "The preset must wait for Apply"
+    apply = next(item for item in scene_items(page) if item.isVisible() and item.property("label") == "Применить")
+    all_right = all_time.mapToScene(QPointF(all_time.width(), 0))
+    apply_left = apply.mapToScene(QPointF(0, 0))
+    assert abs(all_right.y() - apply_left.y()) < 1 and abs(apply_left.x() - all_right.x() - 8) < 1
+    scene_click(view, apply)
+    assert summary()["plays"] == 4 and page.property("periodMode") == "all"
+    click(view, 330, 137)
     assert page.property("dateMode") == "year"
     year = visible_item(screen, "walkmanStatsYearList")
     center = year.mapToScene(QPointF(year.width() / 2, year.height() / 2))
@@ -478,9 +700,61 @@ Rectangle {
             helper.wait(timeout=3)
         print("Wrapped: native year picker, real inotify service, annual totals, export response and cache invalidation passed")
     scene_click(view, tile)
-    click(view, 235, 137)
+    click(view, 330, 137)
     click(view, 300, 764)
     assert visible_item(screen, "walkmanStatsPage") is None, "Library should exit even from year picker"
+    # The second extra tile may wrap onto the next library page.
+    timer_tile = visible_item(screen, "walkmanTimerTile")
+    assert timer_tile is not None
+    if timer_tile.mapToScene(QPointF()).x() >= 480:
+        drag(view, (411, 275), (73, 275))
+    scene_click(view, timer_tile)
+    timer_page = visible_item(screen, "walkmanTimerPage")
+    assert timer_page is not None and timer_page.height() == 700
+    hour_list = visible_item(timer_page, "sleepHoursList")
+    minute_list = visible_item(timer_page, "sleepMinutesList")
+    assert hour_list and minute_list
+    preset = next(x for x in scene_items(timer_page) if x.property("label") == "90 мин")
+    scene_click(view, preset)
+    assert timer_page.property("duration") == 90
+    assert hour_list.property("currentIndex") == 1 and minute_list.property("currentIndex") == 30
+    timer_page.setProperty("hours", 0)
+    timer_page.setProperty("minutes", 0)
+    start = visible_item(timer_page, "walkmanTimerStart")
+    assert not start.isEnabled()
+    scene_click(view, start)
+    assert not screen.property("timerRunning")
+    timer_page.setProperty("hours", 1)
+    timer_page.setProperty("minutes", 16)
+    QTest.qWait(120)
+    # Tap the next visible row in the minute wheel.
+    next_minute = minute_list.mapToScene(QPointF(minute_list.width()/2, minute_list.height()*5/6)).toPoint()
+    click(view, next_minute.x(), next_minute.y())
+    assert timer_page.property("duration") == 77
+    assert visible_item(timer_page, "walkmanTimerReadout").property("text") == "01:17"
+    scene_click(view, start)
+    assert screen.property("timerRunning") and screen.property("timerMinutes") == 77
+    active_start = visible_item(timer_page, "walkmanTimerStart")
+    assert active_start.property("label") == "Перезапустить" and active_start.property("selectedColor").name() == "#315f40"
+    assert visible_item(timer_page, "walkmanTimerReadout").property("text") == "01:17"
+    click(view, 300, 764)
+    assert visible_item(screen, "walkmanTimerPage") is None and screen.property("timerRunning")
+    screen.expireSoon()
+    wait_until(lambda: not screen.property("timerRunning"), "Timer did not expire after closing its screen")
+    assert screen.property("pauses") == 1
+    screen.expireTimer()
+    assert screen.property("pauses") == 1
+    screen.startTestTimer()
+    screen.expireSoon()
+    wait_until(lambda: not screen.property("timerRunning"), "Paused-track timer did not expire")
+    assert screen.property("pauses") == 1, "Timer resumed a paused track"
+    screen.startTestTimer()
+    screen.cancelTestTimer()
+    screen.expireTimer()
+    assert screen.property("pauses") == 1 and not screen.property("timerRunning")
+    if tile.mapToScene(QPointF()).x() < 0:
+        drag(view, (73, 275), (411, 275))
+    print("Timer: library tile, custom hours/minutes, expiry with closed page, one-shot pause passed")
     scene_click(view, tile)
     click(view, 185, 764)
     assert visible_item(screen, "walkmanStatsPage") is None and screen.property("plays") == 1

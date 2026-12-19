@@ -1,4 +1,4 @@
-"""Patch two Qt resource slots from the owner's verified NW-A55 executable."""
+"""Patch verified Qt resource slots in the owner's NW-A55 executable."""
 
 import hashlib
 import re
@@ -6,7 +6,7 @@ import struct
 import zlib
 
 STOCK_HASH = "060113187ae47c839af6b2388d286bae46f411ffe8721f15a48424cf204725dc"
-RUNTIME = "/system/vendor/unknown321/walkman-stats-v12"
+RUNTIME = "/system/vendor/unknown321/walkman-stats-v16"
 CONTENTS_AT = 6501641
 LIBRARY_AT = 6258049
 
@@ -28,7 +28,7 @@ def compact(text):
 def patch_contents(text, runtime):
     text = substitute(text, "id: root", """id: root
         onVisibleChanged: if (!visible) statistics.active = false
-        function showStatistics() {
+        function showStatistics(timer) {
             var surface = root
             while (surface.parent && surface.parent.parent) surface = surface.parent
             var top = root.mapToItem(surface, 0, 0).y
@@ -38,6 +38,7 @@ def patch_contents(text, runtime):
                 statistics.height = 728 - statistics.y
             }
             statistics.originID = screenController.screenID
+            statistics.source = "file://%s/" + (timer ? "TimerPage.qml" : "StatsPage.qml")
             statistics.active = true
         }
         Loader {
@@ -49,7 +50,6 @@ def patch_contents(text, runtime):
             visible: active && root.visible
             active: false
             focus: active
-            source: "file://%s/StatsPage.qml"
             onLoaded: item.forceActiveFocus()
             onStatusChanged: if (status === Loader.Error) active = false
         }
@@ -65,7 +65,8 @@ def patch_contents(text, runtime):
     text = substitute(text, "id: libraryIcon", """id: libraryIcon
         enabled: !statistics.active
         statisticsEnabled: true
-        onStatisticsClicked: root.showStatistics()""")
+        onStatisticsClicked: root.showStatistics(false)
+        onTimerClicked: root.showStatistics(true)""")
     return substitute(text, "enabled: !libraryIcon.iconAnimation",
                       "enabled: !libraryIcon.iconAnimation && !statistics.active")
 
@@ -75,14 +76,16 @@ def patch_library(text, runtime):
     property bool statisticsEnabled: false
     readonly property int stockPageCount: Math.ceil(p.iconCount / iconCountPerPage)
     signal statisticsClicked()
+    signal timerClicked()
     Loader {
+        property int extra: 0
         parent: base.contentItem
         active: base.statisticsEnabled && p.is_loaded && !!base.list
         source: "file://%s/StatsTile.qml"
         z: 3
-        x: Math.floor(p.iconCount / base.iconCountPerPage) * base.width +
-           (p.iconCount %% base.columnCount) * base.cellWidth
-        y: Math.floor((p.iconCount %% base.iconCountPerPage) / base.columnCount) * base.cellHeight
+        x: Math.floor((p.iconCount+extra) / base.iconCountPerPage) * base.width +
+           ((p.iconCount+extra) %% base.columnCount) * base.cellWidth
+        y: Math.floor(((p.iconCount+extra) %% base.iconCountPerPage) / base.columnCount) * base.cellHeight
         width: base.cellWidth
         height: base.cellHeight
         onLoaded: {
@@ -90,9 +93,24 @@ def patch_library(text, runtime):
             item.clicked.connect(base.statisticsClicked)
         }
     }
-""" % runtime)
+    Loader {
+        parent: base.contentItem
+        active: base.statisticsEnabled && p.is_loaded && !!base.list
+        source: "file://%s/TimerTile.qml"
+        z: 3
+        x: Math.floor((p.iconCount+1) / base.iconCountPerPage) * base.width +
+           ((p.iconCount+1) %% base.columnCount) * base.cellWidth
+        y: Math.floor(((p.iconCount+1) %% base.iconCountPerPage) / base.columnCount) * base.cellHeight
+        width: base.cellWidth
+        height: base.cellHeight
+        onLoaded: {
+            item.iconTopMargin = Qt.binding(function() { return base.icon_image_top_margin })
+            item.clicked.connect(base.timerClicked)
+        }
+    }
+""" % (runtime, runtime))
     text = substitute(text, "Math.ceil(p.iconCount / iconCountPerPage)\n\n    /** type:int library icon grid",
-                      "Math.ceil((p.iconCount + (statisticsEnabled && p.is_loaded && list ? 1 : 0)) / iconCountPerPage)\n\n    /** type:int library icon grid")
+                      "Math.ceil((p.iconCount + (statisticsEnabled && p.is_loaded && list ? 2 : 0)) / iconCountPerPage)\n\n    /** type:int library icon grid")
     text = substitute(text, "p.is_loaded === true && base.list.count() !== 0",
                       "p.is_loaded === true && base.list && base.list.count() !== 0")
     # An empty page added for the tile cannot accept a stock drag-and-drop.
@@ -103,6 +121,81 @@ def patch_library(text, runtime):
     return text
 
 
+def patch_status(text, runtime):
+    text = substitute(text, "property int qmlNum:QmlIntRole+0", """property int qmlNum:QmlIntRole+0
+                function updateClockLayout() { if (clock.item) clock.item.refresh() }
+                onQmlNumChanged: if (clock.item) clock.item.refresh()
+                onWidthChanged: if (clock.item) clock.item.refresh()
+                onXChanged: if (clock.item) clock.item.refresh()
+                onItemChanged: updateClockLayout()
+                Connections {
+                    target: loader.item
+                    ignoreUnknownSignals: true
+                    onChildrenRectChanged: loader.updateClockLayout()
+                    onCurrentImageChanged: loader.updateClockLayout()
+                }""")
+    return substitute(text, "    ClickArea {", """    Loader {
+        id: clock
+        parent: stateBar
+        anchors.fill: stateBar
+        z: 1
+        source: "file://%s/ClockOverlay.qml"
+        onLoaded: item.iconRow = row
+    }
+    ClickArea {
+        z: 2""" % runtime)
+
+
+def patch_date_settings(text, runtime):
+    text = substitute(text, "    }\n\n    DisclaimerGuide {", """        Loader {
+            width: 480
+            source: "file://%s/ClockSettings.qml"
+            height: item ? item.implicitHeight : 0
+        }
+    }
+
+    DisclaimerGuide {""" % runtime)
+    return substitute(text, 'guideText: qsTr("010124") + viewstyle.empty_string',
+                      'guideText: "Время используется для часов и истории прослушиваний."')
+
+
+def patch_player_controls(text, runtime):
+    text = substitute(text, 'import "qrc:/components"', 'import "qrc:/components"\nimport "file://%s/" as Addons' % runtime)
+    return substitute(text, "    MouseArea {", """    Connections {
+        target: Addons.Extras
+        onPauseRequested: if (p.playState && p.playerButtonEnabled && Addons.Extras.claimPause()) basicPlayerControls.playButtonClicked()
+    }
+    MouseArea {""")
+
+
+def patch_play_settings(text, runtime):
+    text = substitute(text, "id: base", """id: base
+    onVisibleChanged: if (!visible) extendedTimer.active = false
+    Loader {
+        id: extendedTimer
+        anchors.fill: parent
+        z: 30
+        active: false
+        source: "file://%s/TimerPage.qml"
+        onLoaded: item.forceActiveFocus()
+        Connections {
+            target: extendedTimer.item
+            ignoreUnknownSignals: true
+            onBackRequested: extendedTimer.active = false
+        }
+    }""" % runtime)
+    return substitute(text, "            // アーティストリストの表示切り替え", """            SettingItemNormal {
+                title: "Расширенный таймер сна"
+                description: "Своя длительность"
+                onClicked: extendedTimer.active = true
+                onEdgeReleased: base.onReleased()
+                onEdgeCanceled: base.onReleased()
+                onPressedYPosition: base.pressedYPosition(posY)
+                onMovedYPosition: base.movingYPosition(posY)
+            }
+            // アーティストリストの表示切り替え""")
+
+
 def build(stock, runtime=RUNTIME):
     if hashlib.sha256(stock).hexdigest() != STOCK_HASH:
         raise ValueError("Sony executable differs from the NW-A55 1.02 reference")
@@ -111,6 +204,10 @@ def build(stock, runtime=RUNTIME):
     for name, offset, expected_size, compressed, patch in (
         ("contents", CONTENTS_AT, 5749, False, patch_contents),
         ("library", LIBRARY_AT, 4218, True, patch_library),
+        ("status", 6191910, 2444, False, patch_status),
+        ("date", 6649112, 1786, False, patch_date_settings),
+        ("controls", 6210649, 1939, True, patch_player_controls),
+        ("playsettings", 6747306, 2424, True, patch_play_settings),
     ):
         size = struct.unpack_from(">I", stock, offset)[0]
         if size != expected_size:

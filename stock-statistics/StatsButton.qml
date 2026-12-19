@@ -8,12 +8,14 @@ Item {
     property bool underline: false
     property bool chevron: false
     property int textSize: 20
+    property color selectedColor: "#e5e5e5"
+    property color selectedTextColor: "#000000"
     signal clicked()
     height: 50
 
     Rectangle {
         anchors.fill: parent
-        color: control.selected && !control.underline ? "#e5e5e5" : hit.pressed ? "#272727" : "transparent"
+        color: control.selected && !control.underline ? control.selectedColor : hit.pressed ? "#272727" : "transparent"
         border.width: control.outlined ? 1 : 0
         border.color: "#505050"
     }
@@ -30,7 +32,7 @@ Item {
         elide: Text.ElideRight
         textFormat: Text.PlainText
         text: control.label
-        color: control.selected && !control.underline ? "#000000" : control.selected ? "#f2f2f2" : "#bdbdbd"
+        color: control.selected && !control.underline ? control.selectedTextColor : control.selected ? "#f2f2f2" : "#bdbdbd"
         font { pixelSize: control.textSize; weight: Font.Light }
     }
     Item {

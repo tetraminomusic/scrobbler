@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path"
 	"reflect"
 	"scrobbler/audioscrobbler"
@@ -99,6 +100,7 @@ type AudioPlayer struct {
 	tickDuration          time.Duration
 	clock                 Clock
 	replay                seekReplay
+	outputDevice          string
 }
 
 func New() *AudioPlayer {
@@ -292,6 +294,7 @@ func (p *AudioPlayer) endOfStream(positionUS int64) {
 	if p.confirmedReplay(positionUS) {
 		replayed := *p.CurrentContent
 		replayed.StartedAt = p.replay.startedAt
+		replayed.PlaybackOutput = p.playbackOutput()
 		p.emitter <- playerevents.PlayerEventTrackListened{Content: replayed}
 		slog.Info("sent to scrobbler after restarting via seek", "track", replayed.Track)
 	} else {
@@ -345,7 +348,9 @@ func (p *AudioPlayer) DestroyTrack(s string) {
 
 func (p *AudioPlayer) logSkippedTrack() {
 	if !p.CurrentContent.Rating && p.CurrentContent.Valid() && p.CurrentTrack.PlayingFor > 2 {
-		e := playerevents.PlayerEventTrackListened{Content: *p.CurrentContent}
+		content := *p.CurrentContent
+		content.PlaybackOutput = p.playbackOutput()
+		e := playerevents.PlayerEventTrackListened{Content: content}
 		p.emitter <- e
 		slog.Info("sent to scrobbler as skipped", "uri", p.CurrentTrack.ContentURI)
 	}
@@ -434,6 +439,10 @@ func (p *AudioPlayer) needsTick() bool {
 
 func (p *AudioPlayer) consumeEvent(event parser.Event, report func(error)) {
 	switch event := event.(type) {
+	case parser.EventOutputDevice:
+		p.lock.Lock()
+		p.outputDevice = event.Device
+		p.lock.Unlock()
 	case parser.EventPlayerStateChange:
 		report(p.SetState(State[event.Before], State[event.After]))
 	case parser.EventStorageUnmounting:
@@ -555,11 +564,27 @@ func (p *AudioPlayer) Tick() error {
 
 	if (p.CurrentTrack.PlayingFor >= p.minimumListenDuration) && !p.CurrentContent.Rating {
 		p.CurrentContent.Rating = true
-		event := playerevents.PlayerEventTrackListened{Content: *p.CurrentContent}
+		content := *p.CurrentContent
+		content.PlaybackOutput = p.playbackOutput()
+		event := playerevents.PlayerEventTrackListened{Content: content}
 		p.emitter <- event
 
 		slog.Info("sent to scrobbler", "track", p.CurrentContent.Track, "listened", p.CurrentContent.Rating, "for", p.CurrentTrack.PlayingFor)
 	}
 
 	return nil
+}
+
+// The Sony output selection is tracked from the system log. On output 2,
+// confirm the analog jack before marking a play as wired.
+func (p *AudioPlayer) playbackOutput() string {
+	if p.outputDevice == "5" {
+		return "bluetooth"
+	}
+	if p.outputDevice == "2" {
+		if state, err := os.ReadFile("/sys/class/switch/cxd3778gf_h2w/state"); err == nil && strings.TrimSpace(string(state)) == "2" {
+			return "wired"
+		}
+	}
+	return ""
 }

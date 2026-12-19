@@ -26,6 +26,9 @@ var StorageUnmountingMarker = "storage[Internal], status[Unmounting]"
 var StorageMountedMarker = "storage[Internal], status[Mounted]"
 var TrackDestroyedMarker = "] has been destroyed"
 var TrackCreatedMarker = "] has been created"
+
+const OutputDeviceMarker = "Handles OutputDevice[output_device="
+
 var SoundServiceTrackSubstring = "] Track["
 
 var Markers = map[string]func(string) string{
@@ -38,6 +41,17 @@ var Markers = map[string]func(string) string{
 	StorageMountedMarker:    StorageMounted,
 	TrackDestroyedMarker:    TrackDestroyed,
 	TrackCreatedMarker:      TrackCreated,
+	OutputDeviceMarker: func(s string) string {
+		_, value, ok := strings.Cut(s, OutputDeviceMarker)
+		if !ok {
+			return ""
+		}
+		value, _, ok = strings.Cut(value, "]")
+		if !ok {
+			return ""
+		}
+		return value
+	},
 }
 
 func EndOfStream(s string) string {
@@ -196,6 +210,10 @@ type EventTrackCreated struct {
 
 func (EventTrackCreated) String() {}
 
+type EventOutputDevice struct{ Device string }
+
+func (EventOutputDevice) String() {}
+
 type LogParser struct {
 	subs    []chan Event
 	streams playbackStreams
@@ -265,6 +283,10 @@ func (l *LogParser) Parse(s string) error {
 	case TrackCreatedMarker:
 		if value != "" {
 			event = EventTrackCreated{TrackID: value}
+		}
+	case OutputDeviceMarker:
+		if value != "" {
+			event = EventOutputDevice{Device: value}
 		}
 	}
 

@@ -5,6 +5,10 @@ Column {
     property string caption
     property int count
     property int value
+    property int rowHeight: 55
+    property int visibleRows: 5
+    property int valueFontSize: 23
+    readonly property bool moving: wheel.moving
     readonly property real selectionCenter: drum.y + drum.height / 2
     property var labelFor
     signal chosen(int index)
@@ -41,15 +45,15 @@ Column {
         ListView {
             id: wheel
             objectName: control.objectName + "List"
-            readonly property int rowHeight: 55
+            readonly property int rowHeight: control.rowHeight
             width: parent.width
-            height: rowHeight * 5
+            height: rowHeight * control.visibleRows
             clip: true
             model: control.count
             boundsBehavior: Flickable.StopAtBounds
             snapMode: ListView.SnapToItem
-            preferredHighlightBegin: 2 * rowHeight
-            preferredHighlightEnd: 3 * rowHeight
+            preferredHighlightBegin: Math.floor(control.visibleRows / 2) * rowHeight
+            preferredHighlightEnd: preferredHighlightBegin + rowHeight
             highlightRangeMode: ListView.StrictlyEnforceRange
             highlightMoveDuration: 0
             maximumFlickVelocity: 1100
@@ -63,7 +67,7 @@ Column {
                     anchors.centerIn: parent
                     text: control.labelFor ? control.labelFor(index) : ""
                     color: option.ListView.isCurrentItem ? "#ffffff" : "#828282"
-                    font { pixelSize: 23; weight: Font.Light }
+                    font { pixelSize: option.ListView.isCurrentItem ? control.valueFontSize : 23; weight: Font.Light }
                 }
                 MouseArea {
                     anchors.fill: parent

@@ -4,6 +4,34 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const worker = vm.createContext({WorkerScript: {}});
 vm.runInContext(fs.readFileSync(__dirname + "/StatsWorker.js","utf8"),worker);
+vm.runInContext(fs.readFileSync(__dirname + "/Stats.js","utf8"),worker);
+
+const midnight = Date.UTC(2026, 11, 31) / 1000;
+const daily = worker.period("day", 2026, new Date("2026-12-31T23:59:59Z"), "", "");
+assert.deepEqual(Array.from(daily), [midnight, midnight + 86400]);
+const boundaryRows = [midnight + 86400, midnight, midnight - 1].map(time =>
+    ["Artist", "Album", "Song", 1, 120, "L", time, ""].join("\t"));
+const boundaryHistory = worker.parse(boundaryRows.join("\n"));
+assert.deepEqual(Array.from(worker.historyDates(boundaryHistory)), [midnight - 1, midnight + 86400]);
+assert.deepEqual(Array.from(worker.historyDates(worker.parse("# empty"))), []);
+assert.equal(worker.totals(boundaryHistory, daily, "", "", "tracks").plays, 1);
+const tagged = worker.parse([
+    ["A","B","C",1,100,"L",midnight,"","bluetooth"],
+    ["A","B","C",1,120,"L",midnight,"","wired"],
+    ["A","B","C",1,140,"L",midnight,""]
+].map(row => row.join("\t")).join("\n"));
+assert.equal(worker.totals(tagged,daily,"","","tracks",-1).seconds,360);
+assert.equal(worker.totals(tagged,daily,"","","tracks",1).seconds,100);
+assert.equal(worker.totals(tagged,daily,"","","tracks",2).seconds,120);
+assert.equal(worker.totals(tagged,daily,"","","tracks",0).seconds,140);
+const repeatedRoutes = worker.parse([
+    ["A","B","C",1,100,"L",midnight,"","bluetooth"].join("\t"),
+    ["A","B","C",1,120,"L",midnight,"","wired"].join("\t"),
+    ["A","B","C",1,140,"L",midnight,""].join("\t"),
+].join("\n").concat("\n").repeat(300));
+for (const [mode, seconds] of [[1,30000],[2,36000],[-1,108000],[0,42000],[1,30000]]) {
+    assert.equal(worker.totals(repeatedRoutes,daily,"","","tracks",mode).seconds,seconds);
+}
 
 function check(text) {
     const history = worker.parse(text);

@@ -1,5 +1,5 @@
 function parse(text) {
-    var times = [], durations = [], trackIds = [], songs = [], artists = Object.create(null);
+    var times = [], durations = [], trackIds = [], outputs = [], songs = [], artists = Object.create(null);
     var albumCount = 0, artistCount = 0;
     var ordered = true, previousTime = 0;
     for (var start = 0; start < text.length; start = end + 1) {
@@ -28,8 +28,10 @@ function parse(text) {
         times.push(time);
         durations.push(duration);
         trackIds.push(song.id);
+        var output = f[8] ? f[8].trim() : "";
+        outputs.push(output === "bluetooth" ? 1 : output === "wired" ? 2 : 0);
     }
-    return {times: times, durations: durations, trackIds: trackIds, songs: songs, ordered: ordered};
+    return {times: times, durations: durations, trackIds: trackIds, outputs: outputs, songs: songs, ordered: ordered};
 }
 
 function coverKey(artist, album, track) {
@@ -64,7 +66,20 @@ function lowerBound(times, target) {
     return lo;
 }
 
-function totals(history, range, artist, album, mode) {
+function historyDates(history) {
+    var times = history.times;
+    if (times.length === 0) return [];
+    var first = times[0], last = times[times.length - 1];
+    if (!history.ordered) {
+        for (var i = 0; i < times.length; i++) {
+            if (times[i] < first) first = times[i];
+            if (times[i] > last) last = times[i];
+        }
+    }
+    return [first, last];
+}
+
+function totals(history, range, artist, album, mode, output) {
     var byId = [], groups = [], included = [], plays = 0, seconds = 0;
     var byArtist = mode === "artists", byAlbum = mode === "albums";
     // Keep file order when the player's clock has been changed.
@@ -75,10 +90,11 @@ function totals(history, range, artist, album, mode) {
     var rollup = null;
     if (history.songs.length <= 8192 && last - first >= Math.max(512, history.songs.length * 2)) {
         rollup = history.rollup;
-        if (!rollup || rollup.lo !== range[0] || rollup.hi !== range[1]) {
+        if (!rollup || rollup.lo !== range[0] || rollup.hi !== range[1] || rollup.output !== output) {
             var ids = [], counts = [], lengths = [];
             for (var pos = first; pos < last; pos++) {
                 if (!history.ordered && (history.times[pos] < range[0] || history.times[pos] >= range[1])) continue;
+                if (output >= 0 && history.outputs[pos] !== output) continue;
                 var songId = history.trackIds[pos];
                 if (!counts[songId]) {
                     ids.push(songId);
@@ -88,13 +104,14 @@ function totals(history, range, artist, album, mode) {
                 counts[songId]++;
                 lengths[songId] += history.durations[pos];
             }
-            rollup = history.rollup = {lo: range[0], hi: range[1], ids: ids, counts: counts, lengths: lengths};
+            rollup = history.rollup = {lo: range[0], hi: range[1], output: output, ids: ids, counts: counts, lengths: lengths};
         }
         first = 0;
         last = rollup.ids.length;
     }
     for (var i = first; i < last; i++) {
         if (!rollup && !history.ordered && (history.times[i] < range[0] || history.times[i] >= range[1])) continue;
+        if (!rollup && output >= 0 && history.outputs[i] !== output) continue;
         var song = history.songs[rollup ? rollup.ids[i] : history.trackIds[i]];
         if ((artist && artist !== song.artist) || (album && album !== song.album)) continue;
         var id = byArtist ? song.artistId : byAlbum ? song.albumId : song.id;
@@ -188,7 +205,7 @@ function page(start) {
 }
 
 function chartFor(query) {
-    var key = JSON.stringify([query.lo, query.hi, query.artist, query.album, query.category]);
+    var key = JSON.stringify([query.lo, query.hi, query.artist, query.album, query.category, query.output]);
     if (currentChart && currentChart.key === key) return currentChart;
     for (var i = 0; i < recentCharts.length; i++) {
         if (recentCharts[i].key === key) {
@@ -198,7 +215,7 @@ function chartFor(query) {
         }
     }
     var result = totals(history, [query.lo, query.hi === null ? Infinity : query.hi],
-                        query.artist, query.album, query.category);
+                        query.artist, query.album, query.category, query.output);
     var cost = 0;
     for (var g = 0; g < result.groups.length; g++) cost += 3 + result.groups[g].songs.length;
     var chart = {key: key, result: result, rankings: [null, null], cost: cost};
@@ -221,7 +238,7 @@ WorkerScript.onMessage = function(message) {
     case "history":
         read(message.url, 8 * 1024 * 1024, function(text, tooLarge) {
             history = parse(text);
-            WorkerScript.sendMessage({type: "history", tooLarge: tooLarge});
+            WorkerScript.sendMessage({type: "history", tooLarge: tooLarge, dates: historyDates(history)});
         });
         break;
     case "marker":

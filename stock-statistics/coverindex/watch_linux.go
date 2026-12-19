@@ -84,6 +84,15 @@ func watch(database, history, dir string, wrapped bool) error {
 		return err
 	}
 	defer syscall.Close(fd)
+	clockDirectory := filepath.Join(dir, "clock")
+	clockPreference := filepath.Join(filepath.Dir(history), ".walkman-clock-mode")
+	if err := initClock(clockDirectory, clockPreference); err != nil {
+		return err
+	}
+	clockWatch, err := syscall.InotifyAddWatch(fd, clockDirectory, syscall.IN_CLOSE_NOWRITE)
+	if err != nil {
+		return err
+	}
 	wrapWatch := -1
 	actions := filepath.Join(dir, "actions")
 	wrap := wrapSession{directory: dir, actions: actions, serial: make(map[string]int)}
@@ -183,6 +192,15 @@ func watch(database, history, dir string, wrapped bool) error {
 			if wd == mainWatch {
 				if err := refresh(); err != nil {
 					fmt.Fprintln(os.Stderr, err)
+				}
+				continue
+			}
+			if wd == clockWatch {
+				mode := string(bytes.TrimRight(events[first:offset], "\x00"))
+				if validClockMode(mode) {
+					if err := setClockMode(clockDirectory, clockPreference, mode); err != nil {
+						fmt.Fprintln(os.Stderr, err)
+					}
 				}
 				continue
 			}

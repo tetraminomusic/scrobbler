@@ -19,7 +19,7 @@ Skip this step if you already have Scrobbler or an earlier release of Native Sta
 
 ## 2. Install or update Native Statistics
 
-1. In **Assets**, choose **Summary** for the standard charts or **Wrapped** for the same charts plus a year in review and playlist export. Extract one ZIP to your PC. Each includes the installer, a short guide, checksums and a recovery marker. [Download the installers](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r12)
+1. In **Assets**, choose **Summary** for standard charts, the clock and sleep timer, or **Wrapped** for the same features plus a year in review and playlist export. Extract one ZIP to your PC. Each includes the installer, a short guide, checksums and a recovery marker. [Download the installers](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r16)
 2. Connect the player in **USB Mass Storage** mode. In File Explorer, identify the internal **WALKMAN** volume by its label and `MUSIC` folder. The microSD may be listed as another drive. [Sony USB Mass Storage guide](https://helpguide.sony.net/dmp/nwa50/v1/en/contents/TP0002342924.html)
 3. Run the extracted `.exe`. Accept the installer license, choose **Install**, then click **Next** through the backup reminder and connection screens.
 4. On the review screen, verify the displayed drive letter and **WALKMAN** label. Proceed when the installer shows the internal drive.
@@ -34,16 +34,17 @@ You can switch editions with the same procedure. The most recently installed edi
 Run this in PowerShell from the extracted folder. Compare the displayed hash with the line in `SHA256SUMS.txt` for the installer.
 
 ```powershell
-Get-FileHash -LiteralPath '.\NW-A55-Stock-Statistics-Summary-r12.exe' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\NW-A55-Stock-Statistics-Summary-r16.exe' -Algorithm SHA256
 ```
 
 ## 3. Check that it works
 
 1. Open the **music library** and look after the last category. Swipe left to the next page if needed. Tap **Статистика** (Statistics), marked with a three-bar icon.
-2. Select **Всё** (All time) to check existing history. Use **Неделя**, **Месяц**, **Год** or **Даты** for week, month, year or a custom range.
+2. Select **Даты → Всё время → Применить** (Dates → All time → Apply) to check existing history. Use **День**, **Неделя**, **Месяц**, **Год** or **Даты** for day, week, month, year or a custom range. The audio output filter lets you view wired, Bluetooth or unknown playback separately.
 3. For a fresh install, play a song for at least half its duration. Reopen Statistics and look for the entry under **Треки** (Tracks). You can also reconnect in USB Mass Storage mode and open `.scrobbler.log` next to `MUSIC`. A row marked `L` adds one play.
 4. Try an album from microSD after the Walkman has finished scanning the card. Artwork loads for visible rows after scrolling stops. A music-note icon appears where artwork is unavailable.
 5. In **Wrapped**, tap **Итоги года**, select a year and tap **Применить**. To create playlists, tap **Сохранить плейлист топ-25**. Wait for the per-drive counts, then check **Playlists** after the next library scan. You can also find the generated `Walkman Wrapped YYYY - … .m3u` files in each drive’s `MUSIC` folder over USB.
+6. In the clock settings, enable the status-bar clock and choose its position. Open **Таймер сна** (Sleep timer) from the music library to set hours and minutes, then tap **Запустить**. The green button indicates an active timer. To cancel, tap **Выключить**.
 
 The duration displayed in Statistics is the sum of the **full track lengths** for counted plays. It can differ from the time the music actually played.
 
@@ -54,7 +55,8 @@ The duration displayed in Statistics is the sum of the **full track lengths** fo
 | The installer keeps asking to connect the player | Confirm Windows shows **WALKMAN** and the unit is in USB Mass Storage mode. Try the supplied USB data cable and a direct USB port. |
 | “An update file is already present on WALKMAN” | If the previous update has finished and the player boots normally, move leftover `NW_WM_FW.UPG` and `userdata.tar.gz` from the root of **WALKMAN** to your computer. Then run the installer again. A pending update should finish before you move its files. |
 | The update finishes but the **Статистика** tile is missing | Check the next library page. Reconnect in USB Mass Storage mode and open `walkman-stats-boot.log`. It reports whether Statistics was enabled or why the stock UI was selected. Check `upgrade.log` for earlier installer messages. |
-| The chart is empty | Select **Всё**, check the Walkman's date and time, and confirm `.scrobbler.log` contains an `L` entry. With an empty history, play a track past halfway and reopen Statistics. |
+| The chart is empty | Select **Даты → Всё время → Применить**, check the Walkman's date and time, and confirm `.scrobbler.log` contains an `L` entry. With an empty history, play a track past halfway and reopen Statistics. |
+| The clock overlaps other indicators | Check `walkman-stats-boot.log` for `r16`, and include the clock position and a screenshot when reporting the issue. |
 | The tile disappeared after the history grew | The stock interface is used when `.scrobbler.log` exceeds 8 MiB. Keep a complete backup of the history on your PC before archiving old entries into a separate file. |
 | Some microSD covers are missing | Let the library scan complete, reopen Statistics, then stop scrolling for a moment. Cover matching uses artist, album and track tags in the Sony library. |
 | The player starts but the library has a problem | Use the temporary disable procedure below. If the volume no longer mounts and normal boot fails, consult the WBRT recovery instructions for your own backup. [WBRT recovery](https://github.com/unknown321/wbrt#faq) |

@@ -33,6 +33,7 @@ function period(mode, year, now, first, last) {
         return (isFinite(lo) && isFinite(hi) && lo <= hi) ? [lo, hi + 86400] : [0, 0];
     }
     var y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+    if (mode === "day") return [Date.UTC(y, m, d) / 1000, Date.UTC(y, m, d + 1) / 1000];
     if (mode === "week") {
         var offset = (now.getUTCDay() + 6) % 7;
         return [Date.UTC(y, m, d - offset) / 1000, Date.UTC(y, m, d - offset + 7) / 1000];

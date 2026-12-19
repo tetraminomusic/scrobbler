@@ -4,10 +4,10 @@ Browse your listening history from the music library on a **Sony NW-A55 running 
 
 | Choose your edition | What opens in the library | Windows installer |
 | --- | --- | --- |
-| **Native Statistics** | Track, artist and album charts with artwork, date filters and sorting. | [Download Summary r12](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r12/NW-A55-Stock-Statistics-Summary-r12.zip) |
-| **Native Statistics + Wrapped** | All the same charts, plus an on-demand year in review and top-25 playlist export. | [Download Wrapped r12](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r12/NW-A55-Stock-Statistics-Wrapped-r12.zip) |
+| **Native Statistics** | Track, artist and album charts with artwork, date and output filters, a status-bar clock and sleep timer. | [Download Summary r16](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r16/NW-A55-Stock-Statistics-Summary-r16.zip) |
+| **Native Statistics + Wrapped** | The same features, plus an on-demand year in review and top-25 playlist export. | [Download Wrapped r16](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r16/NW-A55-Stock-Statistics-Wrapped-r16.zip) |
 
-Install **one edition**. Both use your existing Scrobbler diary. First-time setup requires Scrobbler and a backup of your player. The on-player interface is in Russian. [Installation and recovery guide](INSTALL-STATISTICS.md) · [Release notes](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r12)
+Install **one edition**. Both use your existing Scrobbler diary. First-time setup requires Scrobbler and a backup of your player. The on-player interface is in Russian. [Installation and recovery guide](INSTALL-STATISTICS.md) · [Release notes](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r16)
 
 ## Native Statistics
 
@@ -23,12 +23,20 @@ Open **Library → Статистика** to see your listening summary. The til
 
 ### Explore your history
 
-- **Choose a period.** Pick the current week, current month, a calendar year, all time, or a date range. Weeks start on Monday. Custom ranges include both dates.
+- **Choose a period.** Pick today, the current week, current month, a calendar year, or a date range. Weeks start on Monday. Custom ranges include both dates. In `Даты`, choose `Всё время` and apply to see the entire diary.
+- **Filter by audio output.** Choose Bluetooth, wired headphones, unknown output or all plays. The output is recorded at the moment of counting; older entries without output information appear as unknown.
 - **Swipe between charts.** Switch between tracks (`Треки`), artists (`Артисты`) and albums (`Альбомы`). Tap the sorting control to switch between play count and total track duration.
 - **Open an artist or album.** To find your most played Depeche Mode song in 2026, choose `Год` → `2026` → `Применить`, open `Артисты`, select Depeche Mode and sort by `По прослушиваниям`.
 - **Use the bottom bar.** Back moves up one level. Library returns to the category grid. Now Playing opens the current track. The toolbox opens Sony’s options menu over the current screen.
 
 Artwork comes from the Walkman library. Statistics matches the artist, album and track title, so existing log entries can show covers even if they contain no file path. It prepares artwork for visible rows after scrolling stops and reuses thumbnails when available. After inserting a microSD card, wait for the library scan to finish, then reopen Statistics.
+
+### Clock and sleep timer
+
+- **Status-bar clock.** In the player's clock settings, enable the 24-hour clock and choose its center or right position. The preference is saved across restarts. The clock uses Sony’s native numeric label style and occupies available space without moving the system indicators.
+- **Sleep timer.** Open `Таймер сна` in the music library, choose a preset (15, 30, 60 or 90 minutes) or scroll the hour and minute wheels. The start button turns green while the timer is active, and the screen shows the remaining time and scheduled stop. Playback is paused when the timer expires, including after leaving the timer screen. Use `Выключить` to cancel.
+
+The r16 implementation passed desktop Qt and simulated installer tests. Its status-bar placement and timer operation with the display off still require confirmation on the physical NW-A55.
 
 ### Wrapped edition
 
