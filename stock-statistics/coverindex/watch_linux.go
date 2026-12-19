@@ -86,7 +86,11 @@ func watch(database, history, dir string, wrapped bool) error {
 	defer syscall.Close(fd)
 	clockDirectory := filepath.Join(dir, "clock")
 	clockPreference := filepath.Join(filepath.Dir(history), ".walkman-clock-mode")
+	tapePreference := filepath.Join(filepath.Dir(history), ".walkman-cassette-mode")
 	if err := initClock(clockDirectory, clockPreference); err != nil {
+		return err
+	}
+	if err := initTape(clockDirectory, tapePreference); err != nil {
 		return err
 	}
 	clockWatch, err := syscall.InotifyAddWatch(fd, clockDirectory, syscall.IN_CLOSE_NOWRITE)
@@ -203,6 +207,10 @@ func watch(database, history, dir string, wrapped bool) error {
 				mode := string(bytes.TrimRight(events[first:offset], "\x00"))
 				if validClockMode(mode) {
 					if err := setClockMode(clockDirectory, clockPreference, mode); err != nil {
+						fmt.Fprintln(os.Stderr, err)
+					}
+				} else if validTapeMode(mode) {
+					if err := setTapeMode(clockDirectory, tapePreference, mode); err != nil {
 						fmt.Fprintln(os.Stderr, err)
 					}
 				}

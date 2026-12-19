@@ -32,6 +32,35 @@ func initClock(directory, preference string) error {
 	return writeAtomic(filepath.Join(directory, "current"), []byte(mode))
 }
 
+func validTapeMode(mode string) bool {
+	return mode == "tape-off" || mode == "tape-silver" || mode == "tape-charcoal" || mode == "tape-amber"
+}
+
+func initTape(directory, preference string) error {
+	mode := "tape-off"
+	if info, err := os.Stat(preference); err == nil && info.Mode().IsRegular() && info.Size() <= 32 {
+		if data, err := os.ReadFile(preference); err == nil && validTapeMode(strings.TrimSpace(string(data))) {
+			mode = strings.TrimSpace(string(data))
+		}
+	}
+	for _, name := range []string{"tape-off", "tape-silver", "tape-charcoal", "tape-amber"} {
+		if err := writeAtomic(filepath.Join(directory, name), nil); err != nil {
+			return err
+		}
+	}
+	return writeAtomic(filepath.Join(directory, "tape-current"), []byte(mode))
+}
+
+func setTapeMode(directory, preference, mode string) error {
+	if !validTapeMode(mode) {
+		return fmt.Errorf("invalid cassette mode")
+	}
+	if err := writeAtomic(preference, []byte(mode)); err != nil {
+		return err
+	}
+	return writeAtomic(filepath.Join(directory, "tape-current"), []byte(mode))
+}
+
 func setClockMode(directory, preference, mode string) error {
 	if !validClockMode(mode) {
 		return fmt.Errorf("invalid clock position")

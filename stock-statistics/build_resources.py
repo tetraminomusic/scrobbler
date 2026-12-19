@@ -6,7 +6,7 @@ import struct
 import zlib
 
 STOCK_HASH = "060113187ae47c839af6b2388d286bae46f411ffe8721f15a48424cf204725dc"
-RUNTIME = "/system/vendor/unknown321/walkman-stats-v18"
+RUNTIME = "/system/vendor/unknown321/walkman-stats-v19"
 CONTENTS_AT = 6501641
 LIBRARY_AT = 6258049
 
@@ -163,6 +163,13 @@ def patch_date_settings(text, runtime):
 
 def patch_player_controls(text, runtime):
     text = substitute(text, 'import "qrc:/components"', 'import "qrc:/components"\nimport "file://%s/" as Addons' % runtime)
+    text = substitute(text, 'id: basicPlayerControls', '''id: basicPlayerControls
+        onVisibleChanged: if (visible) Addons.Extras.playbackPlaying = p.playState
+        onPlayButtonClicked: Addons.Extras.playbackInteraction()
+        onPrevButtonClicked: Addons.Extras.playbackInteraction()
+        onNextButtonClicked: Addons.Extras.playbackInteraction()''')
+    text = substitute(text, 'property bool playState: properties["playState"]', '''property bool playState: properties["playState"]
+        onPlayStateChanged: if (basicPlayerControls.visible) Addons.Extras.playbackPlaying = playState''')
     return substitute(text, "    MouseArea {", """    Connections {
         target: Addons.Extras
         onPauseRequested: if (basicPlayerControls.visible && p.playState && p.playerButtonEnabled && Addons.Extras.claimPause()) basicPlayerControls.playButtonClicked()
@@ -171,6 +178,7 @@ def patch_player_controls(text, runtime):
 
 
 def patch_play_settings(text, runtime):
+    text = substitute(text, 'import "qrc:/components"', 'import "qrc:/components"\nimport "file://%s/" as Addons' % runtime)
     text = substitute(text, "id: base", """id: base
     onVisibleChanged: if (!visible) extendedTimer.active = false
     Loader {
@@ -195,7 +203,28 @@ def patch_play_settings(text, runtime):
                 onPressedYPosition: base.pressedYPosition(posY)
                 onMovedYPosition: base.movingYPosition(posY)
             }
+            SettingItemNormal {
+                title: "Экран кассеты"
+                description: Addons.Extras.tapeName
+                onClicked: Addons.Extras.selectTape()
+                onEdgeReleased: base.onReleased()
+                onEdgeCanceled: base.onReleased()
+                onPressedYPosition: base.pressedYPosition(posY)
+                onMovedYPosition: base.movingYPosition(posY)
+            }
             // アーティストリストの表示切り替え""")
+
+
+def patch_now_playing(text, runtime):
+    text = substitute(text, 'import "qrc:/components"', 'import "qrc:/components"\nimport "file://%s/" as Addons' % runtime)
+    return substitute(text, '    SwipeSelectorViewJudge{', '''    Loader {
+        anchors.fill: parent
+        z: 20
+        active: musicPlayerDefault.visible && musicPlayerDefault.is_activated && Addons.Extras.tapeMode !== "tape-off"
+        source: "file://%s/CassetteScreen.qml"
+        onLoaded: item.owner = musicPlayerDefault
+    }
+    SwipeSelectorViewJudge{''' % runtime)
 
 
 def build(stock, runtime=RUNTIME):
@@ -210,6 +239,7 @@ def build(stock, runtime=RUNTIME):
         ("date", 6649112, 1786, False, patch_date_settings),
         ("controls", 6210649, 1939, True, patch_player_controls),
         ("playsettings", 6747306, 2424, True, patch_play_settings),
+        ("cassette", 6507394, 2795, False, patch_now_playing),
     ):
         size = struct.unpack_from(">I", stock, offset)[0]
         if size != expected_size:

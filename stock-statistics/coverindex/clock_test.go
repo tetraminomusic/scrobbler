@@ -30,3 +30,29 @@ func TestClockPreference(t *testing.T) {
 		}
 	}
 }
+
+func TestTapePreference(t *testing.T) {
+	dir := t.TempDir()
+	pref := filepath.Join(dir, ".walkman-cassette-mode")
+	clock := filepath.Join(dir, "clock")
+	if err := initClock(clock, filepath.Join(dir, ".walkman-clock-mode")); err != nil {
+		t.Fatal(err)
+	}
+	if err := initTape(clock, pref); err != nil {
+		t.Fatal(err)
+	}
+	if err := setTapeMode(clock, pref, "tape-charcoal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := setTapeMode(clock, pref, "../bad"); err == nil {
+		t.Fatal("Invalid tape mode accepted")
+	}
+	if err := initTape(clock, pref); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{pref, filepath.Join(clock, "tape-current")} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != "tape-charcoal" {
+			t.Fatalf("%q: %v", data, err)
+		}
+	}
+}

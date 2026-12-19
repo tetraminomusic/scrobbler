@@ -12,7 +12,7 @@ QtObject {
     property string saveError: ""
     readonly property bool clockEnabled: clockMode === "right" || clockMode === "center"
     readonly property bool clockCentered: clockMode === "center" || clockMode === "off-center"
-    property string clockDirectory: Qt.resolvedUrl("file:///tmp/walkman-stats-v18/clock/")
+    property string clockDirectory: Qt.resolvedUrl("file:///tmp/walkman-stats-v19/clock/")
     property string clockPreference: "file:///contents/.walkman-clock-mode"
     property string clockText: ""
     property real dayStamp: new Date().setUTCHours(0, 0, 0, 0)
@@ -28,6 +28,16 @@ QtObject {
     property string uptimeSource: "file:///proc/uptime"
     property int remaining: 0
     property bool pausePending: false
+    property string tapeMode: "tape-off"
+    property string savedTapeMode: "tape-off"
+    property string pendingTapeMode: ""
+    property int tapeGeneration: 0
+    property int tapeAttempts: 0
+    property string tapePreference: "file:///contents/.walkman-cassette-mode"
+    readonly property var tapeModes: ["tape-off", "tape-silver", "tape-charcoal", "tape-amber"]
+    readonly property string tapeName: ["Выключено", "Серебро", "Графит", "Янтарь"][Math.max(0, tapeModes.indexOf(tapeMode))]
+    property bool playbackPlaying: false
+    signal playbackInteraction()
     readonly property bool applicationAwake: Qt.application.state === undefined ||
         (Qt.application.state !== Qt.ApplicationHidden && Qt.application.state !== Qt.ApplicationSuspended)
     readonly property bool needsUiClock: applicationAwake &&
@@ -47,6 +57,46 @@ QtObject {
         };
         try { xhr.open("GET", url); xhr.send(); }
         catch (e) { xhr.onreadystatechange = null; done(""); }
+    }
+
+    function restoreTape() {
+        var generation = tapeGeneration;
+        readFile(tapePreference, function(value) {
+            if (generation === tapeGeneration && tapeModes.indexOf(value) >= 0) {
+                tapeMode = value;
+                savedTapeMode = value;
+            }
+        });
+    }
+
+    function selectTape() {
+        var next = tapeModes[(tapeModes.indexOf(tapeMode) + 1) % tapeModes.length];
+        tapeGeneration++;
+        tapeRetry.stop();
+        pendingTapeMode = next;
+        tapeMode = next;
+        tapeAttempts = 0;
+        requestTape();
+    }
+
+    function requestTape() {
+        var generation = tapeGeneration;
+        if (!pendingTapeMode) return;
+        readFile(clockDirectory + pendingTapeMode, function() {
+            if (generation === tapeGeneration) tapeRetry.restart();
+        });
+    }
+
+    function checkTape() {
+        var generation = tapeGeneration;
+        readFile(clockDirectory + "tape-current", function(value) {
+            if (generation !== tapeGeneration || !pendingTapeMode) return;
+            if (value === pendingTapeMode) {
+                savedTapeMode = value;
+                pendingTapeMode = "";
+            } else if (++tapeAttempts < 5) requestTape();
+            else { tapeMode = savedTapeMode; pendingTapeMode = ""; }
+        });
     }
 
     function restoreMode() {
@@ -209,8 +259,10 @@ QtObject {
             extras.checkSleep(true);
         }
     }
+    property Timer tapeRetry: Timer { interval: 500; onTriggered: extras.checkTape() }
     Component.onCompleted: {
         restoreMode();
+        restoreTape();
         updateClock();
     }
 }

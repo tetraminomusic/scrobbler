@@ -27,6 +27,7 @@ AUDIT = Path(sys.argv[1])
 
 class Controller(QObject):
     available = pyqtSignal()
+    unavailable = pyqtSignal()
 
 
 class LibraryModel(QAbstractListModel):
@@ -137,7 +138,7 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
     for name in (*DATA_FILES, "StatsWrapped.qml"):
         shutil.copyfile(SOURCE / name, root / name)
     original = (root / "Extras.qml").read_text(encoding="utf-8")
-    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v18/clock/", module + "clock/")
+    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v19/clock/", module + "clock/")
         .replace("file:///contents/.walkman-clock-mode", module + "clock/preference")
         .replace("file:///proc/uptime", module + "uptime")
         .replace("function currentTime() { return new Date(); }",
@@ -154,6 +155,10 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
     for resource in ('"qrc:/parts"', '"qrc:/components"'):
         controls = controls.replace("import " + resource, 'import "."')
     (root / "BasicPlayerControls.qml").write_text(controls.replace("file://" + RUNTIME + "/", module), encoding="utf-8")
+    cassette_player = chunks["cassette"][2].decode()
+    for resource in ('"qrc:/"', '"qrc:/components"'):
+        cassette_player = cassette_player.replace("import " + resource, 'import "."')
+    (root / "MusicPlayerDefault.qml").write_text(cassette_player.replace("file://" + RUNTIME + "/", module), encoding="utf-8")
     date_settings = chunks["date"][2].decode()
     date_settings = "\n".join(line for line in date_settings.splitlines()
                                if not line.startswith("import QtQuick.Controls"))
@@ -208,11 +213,19 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
         qml = qml.replace("wrappedEnabled: false", "wrappedEnabled: true")
     (root / "StatsPage.qml").write_text(
         qml.replace("file:///contents/.scrobbler.log", module + "history.log")
-           .replace("file:///tmp/walkman-stats-v18/index.json", module + "covers.json")
-           .replace("file:///tmp/walkman-stats-v18/request", module + "request"), encoding="utf-8")
+           .replace("file:///tmp/walkman-stats-v19/index.json", module + "covers.json")
+           .replace("file:///tmp/walkman-stats-v19/request", module + "request"), encoding="utf-8")
 
     stubs = {
         "ScreenBase": 'Item { clip: true }',
+        "CoverArt": 'Item { property string loading_image_path; property var contents_id; property var update_db_counter }',
+        "SwipeSelectorViewJudge": 'Item {}',
+        "PlayerMetaDataArea": '''Item {
+            property var playTitle; property var artistName; property var albumName
+            property var totalPlaybackTime; property var currentlyPlayingTime; property var modeHiRes; property var lyrics_status
+            property var totalPlayTrackNum; property var currentryPlayTrackNum; property var swipeSelector; property bool isTitleMarquee
+            signal pressed(); signal released(int time); signal playEnded(); function resetScrubBarValue() {}
+        }''',
         "PageControl": 'Item { property int markcount; property int nowIndex }',
         "SwipeSelectorForLibrary": 'Item { property QtObject target }',
         "DialogWrapper": '''Item {
@@ -302,6 +315,8 @@ Rectangle {
     function checkSleep() { Addons.Extras.checkSleep(true) }
     property bool testDateSettings: false
     property bool cachedHeaderVisible: false
+    property bool testCassetteVisible: false
+    function setTape(mode) { Addons.Extras.tapeMode = mode }
     function chooseClock(enabled, centered) { Addons.Extras.setClock(enabled, centered) }
     function expireTimer() { Addons.Extras.expire() }
     function expireSoon() { Addons.Extras.sleep.interval = 40; Addons.Extras.sleep.restart() }
@@ -372,6 +387,16 @@ Rectangle {
         y: 28; width: 480; height: 542
         icon_list: stockLibrary
         onTouchListAt: screen.selected = index
+    }
+    Loader {
+        x: 0; y: 28; width: 480; height: 542; z: 40
+        active: screen.testCassetteVisible
+        sourceComponent: MusicPlayerDefault {
+            is_activated: true
+            meta_data: ({play_title:"Example Song",artist_name:"Example Artist",album_name:"Example Album",is_high_resolution:false,lyrics_status:0})
+            total_playback_time: 200
+            currently_playing_time: 60
+        }
     }
 }""", encoding="utf-8")
     view = QQuickView()
@@ -861,5 +886,34 @@ Rectangle {
     scene_click(view, tile)
     click(view, 185, 764)
     assert visible_item(screen, "walkmanStatsPage") is None and screen.property("plays") == 1
+    screen.setProperty("playing", True)
+    screen.setProperty("testCassetteVisible", True)
+    QTest.qWait(120)
+    assert visible_item(screen, "walkmanCassetteScreen") is None, "Cassette loaded when disabled"
+    screen.setTape("tape-silver")
+    cassette = visible_item(screen, "walkmanCassetteScreen")
+    assert cassette is not None and not cassette.property("revealed")
+    wait_until(lambda: cassette.property("revealed"), "Cassette idle switch failed", 7500)
+    reel = next((item for item in scene_items(cassette) if item.objectName() == "walkmanCassetteReel" and item.isVisible()), None)
+    assert reel is not None
+    angle = reel.rotation()
+    QTest.qWait(260)
+    assert reel.rotation() != angle, "Reel does not animate"
+    if "--capture-cassette" in sys.argv:
+        capture = view.contentItem().grabToImage()
+        QTest.qWait(250)
+        assert capture.image().save(sys.argv[sys.argv.index("--capture-cassette") + 1])
+    screen.setProperty("playing", False)
+    QTest.qWait(100)
+    angle = reel.rotation()
+    QTest.qWait(260)
+    assert reel.rotation() == angle, "Reel animation continued while paused"
+    screen.setTape("tape-charcoal")
+    assert cassette.property("style") == "tape-charcoal"
+    click(view, 240, 260)
+    assert not cassette.property("revealed"), "Cassette tap did not return to normal playback"
+    screen.setTape("tape-off")
+    wait_until(lambda: visible_item(screen, "walkmanCassetteScreen") is None, "Cassette retained after disabling")
+    print("Cassette: stock playback resource, inactive default, idle, rotation, pause, skin and return passed")
     print("Qt: native navigation, modal stacking, long and short lists, both edge flashes, separator, centered year passed")
     print("Qt: built-in library tap, statistics tile, top chrome geometry, cover lookup, category swipe, date wheel, year and L duration passed")
