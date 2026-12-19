@@ -137,9 +137,14 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
     for name in (*DATA_FILES, "StatsWrapped.qml"):
         shutil.copyfile(SOURCE / name, root / name)
     original = (root / "Extras.qml").read_text(encoding="utf-8")
-    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v16/clock/", module + "clock/"), encoding="utf-8")
+    (root / "Extras.qml").write_text(original.replace("file:///tmp/walkman-stats-v17/clock/", module + "clock/")
+        .replace("file:///contents/.walkman-clock-mode", module + "clock/preference")
+        .replace("function currentTime() { return new Date(); }",
+                 "property real testTime: -1\n    function currentTime() { return testTime < 0 ? new Date() : new Date(testTime); }"),
+        encoding="utf-8")
     (root / "clock").mkdir()
-    (root / "clock/current").write_text("right")
+    (root / "clock/current").write_text("off-center")
+    (root / "clock/preference").write_text("off-center")
     (root / "clock/center").touch()
     (root / "clock/off-center").touch()
     (root / "clock/right").touch()
@@ -201,8 +206,8 @@ with tempfile.TemporaryDirectory(prefix="walkman-summary-qt-") as directory:
         qml = qml.replace("wrappedEnabled: false", "wrappedEnabled: true")
     (root / "StatsPage.qml").write_text(
         qml.replace("file:///contents/.scrobbler.log", module + "history.log")
-           .replace("file:///tmp/walkman-stats-v16/index.json", module + "covers.json")
-           .replace("file:///tmp/walkman-stats-v16/request", module + "request"), encoding="utf-8")
+           .replace("file:///tmp/walkman-stats-v17/index.json", module + "covers.json")
+           .replace("file:///tmp/walkman-stats-v17/request", module + "request"), encoding="utf-8")
 
     stubs = {
         "ScreenBase": 'Item { clip: true }',
@@ -281,7 +286,17 @@ Rectangle {
     property bool timerRunning: Addons.Extras.sleepActive
     property int timerMinutes: Addons.Extras.remaining
     property string clockMode: Addons.Extras.clockMode
+    property string confirmedMode: Addons.Extras.confirmedMode
+    property string clockLabel: Addons.Extras.clockText
+    property int clockViews: Addons.Extras.clockViews
+    property int dateViews: Addons.Extras.dateViews
+    property int timerViews: Addons.Extras.timerViews
+    property bool clockScheduled: Addons.Extras.minute.running
+    property bool sleepScheduled: Addons.Extras.sleep.running
+    function setSystemTime(ms) { Addons.Extras.testTime = ms }
+    function syncClock() { Addons.Extras.updateClock() }
     property bool testDateSettings: false
+    property bool cachedHeaderVisible: false
     function chooseClock(enabled, centered) { Addons.Extras.setClock(enabled, centered) }
     function expireTimer() { Addons.Extras.expire() }
     function expireSoon() { Addons.Extras.sleep.interval = 40; Addons.Extras.sleep.restart() }
@@ -311,6 +326,13 @@ Rectangle {
     StockStatusBar {
         objectName: "referenceChrome"
         y: -30
+        stateIconList: stockStatus
+        isEnableStatusBarMouseArea: false
+    }
+    StatusBar {
+        objectName: "cachedChrome"
+        y: -30
+        visible: screen.cachedHeaderVisible
         stateIconList: stockStatus
         isEnableStatusBarMouseArea: false
     }
@@ -361,6 +383,13 @@ Rectangle {
     controller.available.emit()
     QTest.qWait(180)
     screen = view.rootObject()
+    wait_until(lambda: screen.property("clockMode") == "off-center", "Saved clock preference did not restore on startup")
+    wait_until(lambda: visible_item(screen, "walkmanClockOverlay") is None and not screen.property("clockScheduled"),
+               "Disabled clock still owns a timer or overlay")
+    (root / "clock/current").write_text("right")
+    screen.chooseClock(True, False)
+    wait_until(lambda: screen.property("confirmedMode") == "right" and visible_item(screen, "walkmanClockOverlay"),
+               "Clock did not start after restoring preference")
     clock_view = visible_item(screen, "walkmanClockOverlay")
     assert clock_view.property("shown")
     wait_until(lambda: clock_view.property("labelX") > 280, "Right-hand clock not laid out")
@@ -368,6 +397,19 @@ Rectangle {
     clock_text = visible_item(screen, "walkmanClockText")
     assert clock_text and len(clock_text.property("text")) == 5
     assert clock_text.property("text")[2] == ":"
+    assert screen.property("clockViews") == 1, "Hidden cached header started its clock overlay"
+    screen.setProperty("cachedHeaderVisible", True)
+    wait_until(lambda: screen.property("clockViews") == 2, "Visible cached header missed its clock overlay")
+    screen.setProperty("cachedHeaderVisible", False)
+    wait_until(lambda: screen.property("clockViews") == 1, "Hidden cached header retained its clock overlay")
+    # A clock change on a stationary screen must be visible without navigating.
+    fake = QDateTime.fromString("2026-12-19T13:42:00", Qt.ISODate).toMSecsSinceEpoch()
+    screen.setSystemTime(fake)
+    wait_until(lambda: screen.property("clockLabel") == "13:42", "Stationary status clock did not refresh", 6500)
+    screen.setSystemTime(fake + 60000)
+    wait_until(lambda: screen.property("clockLabel") == "13:43", "Shared clock stopped after one update", 6500)
+    screen.setSystemTime(-1)
+    screen.syncClock()
     assert right_pos + clock_view.property("labelWidth") <= 374
     system_chrome = screen.findChild(QQuickItem, "systemChrome")
     reference_chrome = screen.findChild(QQuickItem, "referenceChrome")
@@ -436,10 +478,14 @@ Rectangle {
     check_native_geometry()
     (root / "clock/current").write_text("off-center")
     screen.chooseClock(False, True)
-    wait_until(lambda: not clock_view.property("shown"), "Clock could not be hidden")
+    wait_until(lambda: visible_item(screen, "walkmanClockOverlay") is None and screen.property("clockViews") == 0,
+               "Clock could not be unloaded")
+    assert not screen.property("clockScheduled")
     (root / "clock/current").write_text("right")
     screen.chooseClock(True, False)
-    wait_until(lambda: screen.property("clockMode") == "right", "Clock could not be re-enabled")
+    wait_until(lambda: screen.property("confirmedMode") == "right" and visible_item(screen, "walkmanClockOverlay"),
+               "Clock could not be re-enabled")
+    clock_view = visible_item(screen, "walkmanClockOverlay")
     screen.setProperty("testDateSettings", True)
     QTest.qWait(120)
     position_setting = next(x for x in scene_items(screen) if x.isVisible() and x.property("title") == "Положение часов")
@@ -454,7 +500,7 @@ Rectangle {
     wait_until(lambda: screen.property("clockMode") == "center", "Native date settings did not move the clock")
     (root / "clock/current").write_text("off-center")
     scene_click(view, toggle_setting)
-    wait_until(lambda: not clock_view.property("shown"), "Native date settings did not hide the clock")
+    wait_until(lambda: visible_item(screen, "walkmanClockOverlay") is None, "Native date settings did not hide the clock")
     screen.setProperty("testDateSettings", False)
     (root / "clock/current").write_text("right")
     screen.chooseClock(True, False)
@@ -471,8 +517,18 @@ Rectangle {
     assert page is not None, "Tile did not open the statistics page"
     assert page.mapToScene(QPointF()).y() == 28
     assert visible_item(screen, "systemChrome") is not None
+    assert screen.property("dateViews") == 1
+    # The open day/week filters must pick up a new system day as well.
+    day = QDateTime.fromString("2026-12-11T12:00:00Z", Qt.ISODate).toMSecsSinceEpoch()
+    screen.setSystemTime(day)
+    screen.syncClock()
+    expected_week = QDateTime.fromString("2026-12-07T00:00:00Z", Qt.ISODate).toSecsSinceEpoch()
+    wait_until(lambda: page.property("selectedRange").toVariant()[0] == expected_week, "Open statistics kept an old calendar date")
     assert page.setProperty("today", QDateTime.fromString("2026-12-11T12:00:00Z", Qt.ISODate))
-    wait_until(lambda: not page.property("loading"), "Statistics worker did not load the history")
+    wait_until(lambda: not page.property("loading") and page.property("summary").toVariant()["plays"] == 3,
+               "Statistics worker did not load the new day's history")
+    wait_until(lambda: any(x.objectName() == "walkmanStatsRankTitle" and x.property("text") == "Enjoy the Silence"
+                           for x in scene_items(page)), "Ranked rows not ready")
     top_row = next(x for x in scene_items(page) if x.objectName() == "walkmanStatsRankTitle"
                    and x.property("text") == "Enjoy the Silence")
     (root / "covers.json").write_text(cover_data, encoding="utf-8")
@@ -703,6 +759,8 @@ Rectangle {
     click(view, 330, 137)
     click(view, 300, 764)
     assert visible_item(screen, "walkmanStatsPage") is None, "Library should exit even from year picker"
+    screen.setSystemTime(-1)
+    screen.syncClock()
     # The second extra tile may wrap onto the next library page.
     timer_tile = visible_item(screen, "walkmanTimerTile")
     assert timer_tile is not None
@@ -714,6 +772,11 @@ Rectangle {
     hour_list = visible_item(timer_page, "sleepHoursList")
     minute_list = visible_item(timer_page, "sleepMinutesList")
     assert hour_list and minute_list
+    assert screen.property("timerViews") == 1 and screen.property("dateViews") == 0
+    for wheel, button in ((hour_list, visible_item(timer_page, "walkmanTimerCancel")),
+                          (minute_list, visible_item(timer_page, "walkmanTimerStart"))):
+        assert wheel.width() == button.width()
+        assert abs(wheel.mapToScene(QPointF()).x() - button.mapToScene(QPointF()).x()) < 1
     preset = next(x for x in scene_items(timer_page) if x.property("label") == "90 мин")
     scene_click(view, preset)
     assert timer_page.property("duration") == 90
@@ -739,6 +802,10 @@ Rectangle {
     assert visible_item(timer_page, "walkmanTimerReadout").property("text") == "01:17"
     click(view, 300, 764)
     assert visible_item(screen, "walkmanTimerPage") is None and screen.property("timerRunning")
+    (root / "clock/current").write_text("off-right")
+    screen.chooseClock(False, False)
+    wait_until(lambda: screen.property("confirmedMode") == "off-right", "Could not turn off clock for idle timer test")
+    assert screen.property("timerViews") == 0 and not screen.property("clockScheduled") and screen.property("sleepScheduled")
     screen.expireSoon()
     wait_until(lambda: not screen.property("timerRunning"), "Timer did not expire after closing its screen")
     assert screen.property("pauses") == 1
@@ -752,6 +819,18 @@ Rectangle {
     screen.cancelTestTimer()
     screen.expireTimer()
     assert screen.property("pauses") == 1 and not screen.property("timerRunning")
+    # Simulate the system clock moving past the deadline while the page is
+    # closed, then a wake notification. The pause must occur exactly once.
+    screen.setProperty("playing", True)
+    screen.startTestTimer()
+    screen.setSystemTime(QDateTime.currentMSecsSinceEpoch() + 65000)
+    screen.syncClock()
+    assert not screen.property("timerRunning") and screen.property("pauses") == 2
+    screen.syncClock()
+    assert screen.property("pauses") == 2
+    screen.setSystemTime(-1)
+    (root / "clock/current").write_text("right")
+    screen.chooseClock(True, False)
     if tile.mapToScene(QPointF()).x() < 0:
         drag(view, (73, 275), (411, 275))
     print("Timer: library tile, custom hours/minutes, expiry with closed page, one-shot pause passed")

@@ -26,6 +26,11 @@ Rectangle {
     function start() {
         if (duration > 0 && !selecting) Addons.Extras.startSleep(duration);
     }
+    Component.onCompleted: {
+        Addons.Extras.timerViews++;
+        Addons.Extras.updateClock();
+    }
+    Component.onDestruction: Addons.Extras.timerViews = Math.max(0, Addons.Extras.timerViews - 1)
 
     Keys.onEscapePressed: backRequested()
     Keys.onBackPressed: backRequested()
@@ -89,6 +94,7 @@ Rectangle {
         id: wheelArea
         anchors { top: presets.bottom; bottom: actions.top; left: parent.left; right: parent.right; margins: 8 }
         Row {
+            id: wheels
             anchors.centerIn: parent; spacing: 18
             StatsWheel {
                 id: hourWheel
@@ -109,19 +115,19 @@ Rectangle {
     }
     Row {
         id: actions
-        anchors { bottom: parent.bottom; bottomMargin: 18; left: parent.left; right: parent.right; leftMargin: 16; rightMargin: 16 }
-        spacing: 8
+        anchors { bottom: parent.bottom; bottomMargin: 18; horizontalCenter: parent.horizontalCenter }
+        spacing: wheels.spacing
         StatsButton {
-            id: cancelButton
             objectName: "walkmanTimerCancel"
-            width: (actions.width - actions.spacing) * 0.43; height: 63
+            width: hourWheel.width; height: 63
             label: "Выключить"; outlined: true; enabled: view.running
             opacity: enabled ? 1 : 0.5
             onClicked: Addons.Extras.cancelSleep()
         }
         StatsButton {
             objectName: "walkmanTimerStart"
-            width: actions.width - actions.spacing - cancelButton.width; height: 63
+            width: minuteWheel.width; height: 63
+            textSize: 19
             label: view.running ? "Перезапустить" : "Запустить"; selected: true
             enabled: view.duration > 0 && !view.selecting
             opacity: enabled ? 1 : 0.5

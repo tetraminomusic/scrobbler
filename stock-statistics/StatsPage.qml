@@ -1,5 +1,6 @@
 import QtQuick 2.3
 import "Stats.js" as Stats
+import "." as Addons
 
 Rectangle {
     id: view
@@ -11,9 +12,9 @@ Rectangle {
     signal pageReady(var page)
 
     property url historySource: "file:///contents/.scrobbler.log"
-    property url coverSource: "file:///tmp/walkman-stats-v16/index.json"
-    property url coverRequest: "file:///tmp/walkman-stats-v16/request"
-    property var today: new Date()
+    property url coverSource: "file:///tmp/walkman-stats-v17/index.json"
+    property url coverRequest: "file:///tmp/walkman-stats-v17/request"
+    property var today: new Date(Addons.Extras.dayStamp)
     property int year: today.getUTCFullYear()
     property string periodMode: "week"
     property string firstDate: ""
@@ -87,8 +88,11 @@ Rectangle {
     onQueryChanged: scheduleChart()
 
     Component.onCompleted: {
+        Addons.Extras.dateViews++;
+        Addons.Extras.updateClock();
         worker.sendMessage({type: "history", url: historySource.toString()});
     }
+    Component.onDestruction: Addons.Extras.dateViews = Math.max(0, Addons.Extras.dateViews - 1)
 
     WorkerScript {
         id: worker
@@ -477,6 +481,7 @@ Rectangle {
                 property int pendingPage: -1
                 property var pages: ({})
                 readonly property int rowHeight: 79
+                readonly property bool activeTab: view.visible && !view.dateMode && tab.category === view.category
                 readonly property int firstRow: Math.max(0, Math.floor((results.contentY - results.originY) / rowHeight))
                 readonly property int firstBlock: firstRow - firstRow % view.pageSize
                 readonly property int lastBlock: {
@@ -484,9 +489,16 @@ Rectangle {
                     return bottom - bottom % view.pageSize;
                 }
                 property int edge: 0
-                onFirstBlockChanged: pageTimer.start()
-                onLastBlockChanged: pageTimer.start()
-                onFirstRowChanged: if (!results.moving && !pager.moving) artworkTimer.restart()
+                onFirstBlockChanged: schedulePage()
+                onLastBlockChanged: schedulePage()
+                onFirstRowChanged: if (!results.moving && !pager.moving) scheduleArtwork()
+                onActiveTabChanged: {
+                    if (activeTab) { schedulePage(); scheduleArtwork(); }
+                    else { pageTimer.stop(); artworkTimer.stop(); }
+                }
+
+                function schedulePage() { if (activeTab && !pageTimer.running) pageTimer.start(); }
+                function scheduleArtwork() { if (activeTab) artworkTimer.restart(); }
 
                 function entryAt(index) {
                     var start = index - index % view.pageSize;
@@ -536,8 +548,8 @@ Rectangle {
                         tab.pages = {0: {rows: chart.rows, art: view.artworkRevision}};
                         tab.count = chart.count;
                         results.positionViewAtBeginning();
-                        pageTimer.start();
-                        artworkTimer.restart();
+                        tab.schedulePage();
+                        tab.scheduleArtwork();
                     }
                     onPageReady: {
                         if (page.id !== tab.chartId) return;
@@ -553,17 +565,17 @@ Rectangle {
                             next[page.start] = {rows: page.rows, art: view.artworkRevision};
                         tab.pages = next;
                         tab.pendingPage = -1;
-                        pageTimer.start();
-                        artworkTimer.restart();
+                        tab.schedulePage();
+                        tab.scheduleArtwork();
                     }
-                    onArtworkRevisionChanged: pageTimer.start()
-                    onDateModeChanged: if (!view.dateMode) pageTimer.start()
-                    onCanLoadCoversChanged: if (view.canLoadCovers) artworkTimer.restart()
-                    onOutstandingPicturesChanged: if (view.outstandingPictures < 2) artworkTimer.restart()
+                    onArtworkRevisionChanged: tab.schedulePage()
+                    onDateModeChanged: if (!view.dateMode) tab.schedulePage()
+                    onCanLoadCoversChanged: if (view.canLoadCovers) tab.scheduleArtwork()
+                    onOutstandingPicturesChanged: if (view.outstandingPictures < 2) tab.scheduleArtwork()
                 }
                 Connections {
                     target: pager
-                    onMovementEnded: artworkTimer.restart()
+                    onMovementEnded: tab.scheduleArtwork()
                 }
 
                 function flash(direction) {
@@ -581,7 +593,7 @@ Rectangle {
                     flickableDirection: Flickable.VerticalFlick
                     boundsBehavior: Flickable.StopAtBounds
                     cacheBuffer: tab.rowHeight
-                    onMovementEnded: artworkTimer.restart()
+                    onMovementEnded: tab.scheduleArtwork()
                     onAtYBeginningChanged: if (movingVertically && atYBeginning) tab.flash(-1)
                     onAtYEndChanged: if (movingVertically && atYEnd) tab.flash(1)
 

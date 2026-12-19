@@ -1,5 +1,17 @@
 function parse(text) {
-    var times = [], durations = [], trackIds = [], outputs = [], songs = [], artists = Object.create(null);
+    // QV4 builds with typed arrays store numeric diary fields without one JS
+    // value per element. Keep a plain-array fallback for older Qt engines.
+    var packed = typeof Float64Array === "function" && typeof Uint32Array === "function" && typeof Uint8Array === "function";
+    var times = packed ? new Float64Array(256) : [];
+    var durations = packed ? new Float64Array(256) : [];
+    var trackIds = packed ? new Uint32Array(256) : [];
+    var outputs = packed ? new Uint8Array(256) : [];
+    var songs = [], artists = Object.create(null), count = 0;
+    function grow(array, capacity) {
+        var next = new array.constructor(capacity);
+        next.set(array);
+        return next;
+    }
     var albumCount = 0, artistCount = 0;
     var ordered = true, previousTime = 0;
     for (var start = 0; start < text.length; start = end + 1) {
@@ -25,11 +37,24 @@ function parse(text) {
         }
         if (time < previousTime) ordered = false;
         previousTime = time;
-        times.push(time);
-        durations.push(duration);
-        trackIds.push(song.id);
+        if (packed && count === times.length) {
+            var capacity = Math.ceil(count * 1.5);
+            times = grow(times, capacity);
+            durations = grow(durations, capacity);
+            trackIds = grow(trackIds, capacity);
+            outputs = grow(outputs, capacity);
+        }
+        times[count] = time;
+        durations[count] = duration;
+        trackIds[count] = song.id;
         var output = f[8] ? f[8].trim() : "";
-        outputs.push(output === "bluetooth" ? 1 : output === "wired" ? 2 : 0);
+        outputs[count++] = output === "bluetooth" ? 1 : output === "wired" ? 2 : 0;
+    }
+    if (packed) {
+        times = times.subarray(0, count);
+        durations = durations.subarray(0, count);
+        trackIds = trackIds.subarray(0, count);
+        outputs = outputs.subarray(0, count);
     }
     return {times: times, durations: durations, trackIds: trackIds, outputs: outputs, songs: songs, ordered: ordered};
 }

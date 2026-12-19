@@ -12,6 +12,8 @@ assert.deepEqual(Array.from(daily), [midnight, midnight + 86400]);
 const boundaryRows = [midnight + 86400, midnight, midnight - 1].map(time =>
     ["Artist", "Album", "Song", 1, 120, "L", time, ""].join("\t"));
 const boundaryHistory = worker.parse(boundaryRows.join("\n"));
+assert.equal(boundaryHistory.times.BYTES_PER_ELEMENT, 8);
+assert.equal(boundaryHistory.outputs.BYTES_PER_ELEMENT, 1);
 assert.deepEqual(Array.from(worker.historyDates(boundaryHistory)), [midnight - 1, midnight + 86400]);
 assert.deepEqual(Array.from(worker.historyDates(worker.parse("# empty"))), []);
 assert.equal(worker.totals(boundaryHistory, daily, "", "", "tracks").plays, 1);
@@ -24,6 +26,11 @@ assert.equal(worker.totals(tagged,daily,"","","tracks",-1).seconds,360);
 assert.equal(worker.totals(tagged,daily,"","","tracks",1).seconds,100);
 assert.equal(worker.totals(tagged,daily,"","","tracks",2).seconds,120);
 assert.equal(worker.totals(tagged,daily,"","","tracks",0).seconds,140);
+const fallback = vm.createContext({WorkerScript: {}, Float64Array: undefined, Uint32Array: undefined, Uint8Array: undefined});
+vm.runInContext(fs.readFileSync(__dirname + "/StatsWorker.js", "utf8"), fallback);
+const fallbackHistory = fallback.parse(boundaryRows.join("\n"));
+assert.deepEqual(Array.from(fallbackHistory.times), Array.from(boundaryHistory.times));
+assert.equal(fallback.totals(fallbackHistory,daily,"","","tracks",-1).seconds,120);
 const repeatedRoutes = worker.parse([
     ["A","B","C",1,100,"L",midnight,"","bluetooth"].join("\t"),
     ["A","B","C",1,120,"L",midnight,"","wired"].join("\t"),

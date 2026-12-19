@@ -6,7 +6,7 @@ import struct
 import zlib
 
 STOCK_HASH = "060113187ae47c839af6b2388d286bae46f411ffe8721f15a48424cf204725dc"
-RUNTIME = "/system/vendor/unknown321/walkman-stats-v16"
+RUNTIME = "/system/vendor/unknown321/walkman-stats-v17"
 CONTENTS_AT = 6501641
 LIBRARY_AT = 6258049
 
@@ -122,6 +122,7 @@ def patch_library(text, runtime):
 
 
 def patch_status(text, runtime):
+    text = substitute(text, 'import "qrc:/parts"', 'import "qrc:/parts"\nimport "file://%s/" as Addons' % runtime)
     text = substitute(text, "property int qmlNum:QmlIntRole+0", """property int qmlNum:QmlIntRole+0
                 function updateClockLayout() { if (clock.item) clock.item.refresh() }
                 onQmlNumChanged: if (clock.item) clock.item.refresh()
@@ -129,7 +130,7 @@ def patch_status(text, runtime):
                 onXChanged: if (clock.item) clock.item.refresh()
                 onItemChanged: updateClockLayout()
                 Connections {
-                    target: loader.item
+                    target: clock.active && loader.qmlNum <= 2 ? loader.item : null
                     ignoreUnknownSignals: true
                     onChildrenRectChanged: loader.updateClockLayout()
                     onCurrentImageChanged: loader.updateClockLayout()
@@ -139,6 +140,7 @@ def patch_status(text, runtime):
         parent: stateBar
         anchors.fill: stateBar
         z: 1
+        active: stateBar.visible && (Addons.Extras.clockEnabled || Addons.Extras.sleepActive)
         source: "file://%s/ClockOverlay.qml"
         onLoaded: item.iconRow = row
     }

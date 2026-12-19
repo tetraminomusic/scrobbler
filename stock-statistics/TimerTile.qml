@@ -10,8 +10,9 @@ Item {
         color: hit.pressed ? "#232323" : "transparent"
         TimerGlyph { x: 13; anchors.verticalCenter: parent.verticalCenter; width: 39; height: 39 }
         Text {
-            x: 72; height: parent.height
-            verticalAlignment: Text.AlignVCenter
+            x: 72
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: -2
             text: "Таймер сна"; color: "#ebebeb"
             font { pixelSize: 25; weight: Font.Light }
         }

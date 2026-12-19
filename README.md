@@ -4,10 +4,10 @@ Browse your listening history from the music library on a **Sony NW-A55 running 
 
 | Choose your edition | What opens in the library | Windows installer |
 | --- | --- | --- |
-| **Native Statistics** | Track, artist and album charts with artwork, date and output filters, a status-bar clock and sleep timer. | [Download Summary r16](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r16/NW-A55-Stock-Statistics-Summary-r16.zip) |
-| **Native Statistics + Wrapped** | The same features, plus an on-demand year in review and top-25 playlist export. | [Download Wrapped r16](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r16/NW-A55-Stock-Statistics-Wrapped-r16.zip) |
+| **Native Statistics** | Track, artist and album charts with artwork, date and output filters, a status-bar clock and sleep timer. | [Download Summary r17](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r17/NW-A55-Stock-Statistics-Summary-r17.zip) |
+| **Native Statistics + Wrapped** | The same features, plus an on-demand year in review and top-25 playlist export. | [Download Wrapped r17](https://github.com/tetraminomusic/scrobbler/releases/download/statistics-r17/NW-A55-Stock-Statistics-Wrapped-r17.zip) |
 
-Install **one edition**. Both use your existing Scrobbler diary. First-time setup requires Scrobbler and a backup of your player. The on-player interface is in Russian. [Installation and recovery guide](INSTALL-STATISTICS.md) · [Release notes](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r16)
+Install **one edition**. Both use your existing Scrobbler diary. First-time setup requires Scrobbler and a backup of your player. The on-player interface is in Russian. [Installation and recovery guide](INSTALL-STATISTICS.md) · [Release notes](https://github.com/tetraminomusic/scrobbler/releases/tag/statistics-r17)
 
 ## Native Statistics
 
@@ -33,10 +33,14 @@ Artwork comes from the Walkman library. Statistics matches the artist, album and
 
 ### Clock and sleep timer
 
-- **Status-bar clock.** In the player's clock settings, enable the 24-hour clock and choose its center or right position. The preference is saved across restarts. The clock uses Sony’s native numeric label style and occupies available space without moving the system indicators.
+- **Status-bar clock.** In the player's clock settings, enable the 24-hour clock and choose its center or right position. The preference is saved across restarts. It reads the player's system time, refreshes the displayed minute independently of screen navigation and uses Sony’s native numeric label style. Hidden cached windows release their clock overlays.
 - **Sleep timer.** Open `Таймер сна` in the music library, choose a preset (15, 30, 60 or 90 minutes) or scroll the hour and minute wheels. The start button turns green while the timer is active, and the screen shows the remaining time and scheduled stop. Playback is paused when the timer expires, including after leaving the timer screen. Use `Выключить` to cancel.
 
-The r16 implementation passed desktop Qt and simulated installer tests. Its status-bar placement and timer operation with the display off still require confirmation on the physical NW-A55.
+The r17 implementation passed desktop Qt and simulated installer tests. Its status-bar placement and timer operation with the display off still require confirmation on the physical NW-A55.
+
+### Performance
+
+Hidden chart tabs no longer schedule artwork and page-loading work. Numeric history fields use packed arrays where the Qt JavaScript engine supports them. In seven alternating desktop Qt 5.15 runs over 120,000 plays, median parsing time fell from 311 to 275 ms, and the first chart from 16.6 to 14.4 ms compared with r16. These figures measure the desktop workload. Walkman memory consumption and battery life require measurement on the device.
 
 ### Wrapped edition
 

@@ -15,7 +15,7 @@ Item {
     readonly property real labelWidth: clockWidth + (timerFits ? timerWidth : 0)
     onClockWidthChanged: refresh()
     onTimerWidthChanged: refresh()
-    function refresh() { layoutDelay.restart(); }
+    function refresh() { if (visible && shown && !layoutDelay.running) layoutDelay.start(); }
     function findGap(occupied, needed) {
         var ideal = Addons.Extras.clockCentered ? (width-needed)/2 : width - 102 - needed;
         var best = -1, distance = Infinity, start = 0;
@@ -58,7 +58,7 @@ Item {
     onIconRowChanged: refresh()
     onShownChanged: refresh()
     onWidthChanged: refresh()
-    onVisibleChanged: if (visible) { Addons.Extras.updateClock(); refresh(); }
+    onVisibleChanged: if (visible) refresh(); else layoutDelay.stop()
     Connections {
         target: Addons.Extras
         onClockModeChanged: overlay.refresh()
@@ -89,5 +89,10 @@ Item {
             text: Addons.Extras.clockText
         }
     }
-    Component.onCompleted: refresh()
+    Component.onCompleted: {
+        Addons.Extras.clockViews++;
+        Addons.Extras.updateClock();
+        refresh();
+    }
+    Component.onDestruction: Addons.Extras.clockViews = Math.max(0, Addons.Extras.clockViews - 1)
 }

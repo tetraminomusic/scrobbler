@@ -15,7 +15,7 @@ from build_resources import RUNTIME, build, substitute
 
 SOURCE = Path(__file__).resolve().parent
 BOOTSTRAP_HASH = "29b4a931c1e8c012e7c3e7e18920cb3e4a5e187c61d1616d4b58e59d4fe2529e"
-NAME = "NW-A55-Stock-Statistics-Summary-r16"
+NAME = "NW-A55-Stock-Statistics-Summary-r17"
 DATA_FILES = ("StatsPage.qml", "StatsButton.qml", "StatsGlyph.qml", "StatsTile.qml",
               "StatsWheel.qml", "Stats.js", "StatsWorker.js", "qmldir", "Extras.qml",
               "ClockSettings.qml", "ClockOverlay.qml", "TimerGlyph.qml", "TimerTile.qml",
@@ -52,7 +52,7 @@ def main():
 
     reference = args.audit / "native-package"
     stock = (args.audit / "system/vendor/sony/bin/HgrmMediaPlayerApp").read_bytes()
-    runtime_path = RUNTIME.replace("-v16", "-w16") if args.wrapped else RUNTIME
+    runtime_path = RUNTIME.replace("-v17", "-w17") if args.wrapped else RUNTIME
     runtime, chunks = build(stock, runtime_path)
     name_prefix = NAME.replace("Summary", "Wrapped") if args.wrapped else NAME
     cover = args.coverindex.read_bytes()
@@ -64,7 +64,7 @@ def main():
     bootstrap = reference / "stock-stats.UPG"
     if sha256(bootstrap.read_bytes()) != BOOTSTRAP_HASH:
         raise ValueError("Existing updater bootstrap failed its checksum")
-    files = {name: (SOURCE / name).read_text(encoding="utf-8").replace("walkman-stats-v16", Path(runtime_path).name).encode()
+    files = {name: (SOURCE / name).read_text(encoding="utf-8").replace("walkman-stats-v17", Path(runtime_path).name).encode()
              for name in DATA_FILES}
     if args.wrapped:
         page = files["StatsPage.qml"].decode()
@@ -73,7 +73,7 @@ def main():
     data_names = " ".join(files)
 
     def edition(text):
-        return (text.replace("walkman-stats-v16", Path(runtime_path).name)
+        return (text.replace("walkman-stats-v17", Path(runtime_path).name)
                 .replace("@DATA_FILES@", data_names)
                 .replace("@COVER_OPTIONS@", "--wrapped" if args.wrapped else "")
                 .replace("@EDITION@", "Wrapped" if args.wrapped else "Summary"))
